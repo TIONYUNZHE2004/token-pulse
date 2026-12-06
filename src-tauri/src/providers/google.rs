@@ -293,31 +293,33 @@ pub fn parse_google_quota_json(
     })
 }
 
-/// Discovers ALL listening loopback ports and CSRF tokens for running Antigravity
-/// language server processes on Windows (without assuming `--extension_server_port` is the RPC port).
+/// Discovers ALL listening loopback/wildcard ports and CSRF tokens for running Antigravity
+/// or `agy` language server processes on Windows without flashing a console window.
 #[cfg(target_os = "windows")]
 async fn discover_antigravity_local_rpcs() -> Vec<(Vec<u16>, String, String)> {
     use crate::wsl::run_local_silent;
 
     let ps_script = r#"
 $procs = Get-CimInstance Win32_Process | Where-Object {
-  ($_.Name -like '*language_server*' -or $_.CommandLine -like '*antigravity*') -and $_.CommandLine -match '--csrf_token'
+  ($_.Name -like '*language_server*' -or $_.Name -like '*antigravity*' -or $_.Name -like 'agy*') -and
+  ($_.CommandLine -match '--csrf_token' -or $_.CommandLine -match '--extension_server_csrf_token')
 }
 foreach ($proc in $procs) {
-  if ($proc.CommandLine -match '--csrf_token[=\s]+([a-zA-Z0-9_-]+)') {
-    $csrf = $Matches[1]
-    $ports = @()
-    $conns = Get-NetTCPConnection -OwningProcess $proc.ProcessId -State Listen -ErrorAction SilentlyContinue |
-      Where-Object { $_.LocalAddress -eq '127.0.0.1' -or $_.LocalAddress -eq '::1' }
-    foreach ($c in $conns) { $ports += $c.LocalPort }
-    if ($proc.CommandLine -match '--extension_server_port[=\s]+(\d+)') {
-      $extPort = [int]$Matches[1]
-      if ($ports -notcontains $extPort) { $ports += $extPort }
-    }
-    $uniquePorts = ($ports | Select-Object -Unique) -join ','
-    if ($uniquePorts) {
-      Write-Output "$($proc.ProcessId)|$uniquePorts|$csrf"
-    }
+  $csrf = $null
+  if ($proc.CommandLine -match '--csrf_token[=\s]+([a-zA-Z0-9_-]+)') { $csrf = $Matches[1] }
+  elseif ($proc.CommandLine -match '--extension_server_csrf_token[=\s]+([a-zA-Z0-9_-]+)') { $csrf = $Matches[1] }
+  if (-not $csrf) { continue }
+  $ports = @()
+  $conns = Get-NetTCPConnection -OwningProcess $proc.ProcessId -State Listen -ErrorAction SilentlyContinue |
+    Where-Object { $_.LocalAddress -in @('127.0.0.1','::1','0.0.0.0','::','::ffff:127.0.0.1') }
+  foreach ($c in $conns) { $ports += $c.LocalPort }
+  if ($proc.CommandLine -match '--extension_server_port[=\s]+(\d+)') {
+    $extPort = [int]$Matches[1]
+    if ($ports -notcontains $extPort) { $ports += $extPort }
+  }
+  $uniquePorts = ($ports | Select-Object -Unique) -join ','
+  if ($uniquePorts) {
+    Write-Output "$($proc.ProcessId)|$uniquePorts|$csrf"
   }
 }
 "#;
@@ -368,8 +370,8 @@ for p in /proc/[0-9]*/cmdline; do
   pid=$(echo "$p" | cut -d/ -f3)
   cmd=$(tr '\0' ' ' < "$p" 2>/dev/null)
   case "$cmd" in
-    *language_server*--csrf_token*)
-      csrf=$(echo "$cmd" | sed -n 's/.*--csrf_token[= ]\([a-zA-Z0-9_-]*\).*/\1/p')
+    *language_server*csrf_token*|*antigravity*csrf_token*|*agy*csrf_token*)
+      csrf=$(echo "$cmd" | sed -n 's/.*--\(extension_server_\)\{0,1\}csrf_token[= ]\([a-zA-Z0-9_-]*\).*/\2/p')
       ports=$(ss -tlnp 2>/dev/null | grep "pid=$pid," | awk '{print $4}' | sed 's/.*://' | sort -u | tr '\n' ',' | sed 's/,$//')
       if [ -n "$csrf" ] && [ -n "$ports" ]; then
         echo "$ports|$csrf"

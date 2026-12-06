@@ -984,15 +984,16 @@ export function DashboardView({
                               <Keycap
                                 wide
                                 title="Use source"
-                                onClick={() =>
-                                  void onSaveSettings({
+                                onClick={async () => {
+                                  await onSaveSettings({
                                     ...state.settings,
                                     selectedSources: {
                                       ...state.settings.selectedSources,
                                       [p.providerId]: src.id,
                                     },
-                                  })
-                                }
+                                  });
+                                  onRefresh();
+                                }}
                               >
                                 Use
                               </Keycap>

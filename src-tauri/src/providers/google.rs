@@ -293,42 +293,113 @@ pub fn parse_google_quota_json(
     })
 }
 
-/// Discovers a running Antigravity local language server's `(port, csrf_token)` on Windows
-/// using PowerShell CIM + netstat without flashing any console window.
+/// Discovers ALL listening loopback ports and CSRF tokens for running Antigravity
+/// language server processes on Windows (without assuming `--extension_server_port` is the RPC port).
 #[cfg(target_os = "windows")]
-async fn discover_antigravity_local_rpc() -> Option<(u16, String)> {
+async fn discover_antigravity_local_rpcs() -> Vec<(Vec<u16>, String, String)> {
     use crate::wsl::run_local_silent;
 
     let ps_script = r#"
-$proc = Get-CimInstance Win32_Process -Filter "Name LIKE '%language_server%'" | Where-Object { $_.CommandLine -match 'antigravity' -or $_.CommandLine -match '--csrf_token' } | Select-Object -First 1
-if (-not $proc) { exit 1 }
-if ($proc.CommandLine -match '--csrf_token\s+([a-fA-F0-9-]+)') { $csrf = $Matches[1] } else { exit 1 }
-$port = $null
-if ($proc.CommandLine -match '--extension_server_port\s+(\d+)') { $port = [int]$Matches[1] }
-if (-not $port) {
-  $conn = Get-NetTCPConnection -OwningProcess $proc.ProcessId -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -eq '127.0.0.1' } | Select-Object -First 1
-  if ($conn) { $port = $conn.LocalPort }
+$procs = Get-CimInstance Win32_Process | Where-Object {
+  ($_.Name -like '*language_server*' -or $_.CommandLine -like '*antigravity*') -and $_.CommandLine -match '--csrf_token'
 }
-if ($port -and $csrf) { Write-Output "$port|$csrf" } else { exit 1 }
+foreach ($proc in $procs) {
+  if ($proc.CommandLine -match '--csrf_token[=\s]+([a-zA-Z0-9_-]+)') {
+    $csrf = $Matches[1]
+    $ports = @()
+    $conns = Get-NetTCPConnection -OwningProcess $proc.ProcessId -State Listen -ErrorAction SilentlyContinue |
+      Where-Object { $_.LocalAddress -eq '127.0.0.1' -or $_.LocalAddress -eq '::1' }
+    foreach ($c in $conns) { $ports += $c.LocalPort }
+    if ($proc.CommandLine -match '--extension_server_port[=\s]+(\d+)') {
+      $extPort = [int]$Matches[1]
+      if ($ports -notcontains $extPort) { $ports += $extPort }
+    }
+    $uniquePorts = ($ports | Select-Object -Unique) -join ','
+    if ($uniquePorts) {
+      Write-Output "$($proc.ProcessId)|$uniquePorts|$csrf"
+    }
+  }
+}
 "#;
 
-    let out = run_local_silent(
+    let Ok(out) = run_local_silent(
         "powershell.exe",
         &["-NoProfile", "-NonInteractive", "-Command", ps_script],
         None,
-        5,
+        6,
     )
     .await
-    .ok()?;
-    let line = out.lines().next()?.trim();
-    let (port_str, csrf) = line.split_once('|')?;
-    let port = port_str.parse::<u16>().ok()?;
-    Some((port, csrf.to_string()))
+    else {
+        return Vec::new();
+    };
+
+    let mut found = Vec::new();
+    for line in out.lines() {
+        let parts: Vec<&str> = line.trim().split('|').collect();
+        if parts.len() == 3 {
+            let pid_str = parts[0].to_string();
+            let ports: Vec<u16> = parts[1]
+                .split(',')
+                .filter_map(|p| p.trim().parse::<u16>().ok())
+                .collect();
+            let csrf = parts[2].to_string();
+            if !ports.is_empty() && !csrf.is_empty() {
+                found.push((ports, csrf, pid_str));
+            }
+        }
+    }
+    found
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn discover_antigravity_local_rpc() -> Option<(u16, String)> {
-    None
+async fn discover_antigravity_local_rpcs() -> Vec<(Vec<u16>, String, String)> {
+    Vec::new()
+}
+
+/// Also discovers Antigravity language server running inside active WSL2 distros
+/// (when Antigravity IDE is connected to a WSL2 remote workspace!).
+#[cfg(target_os = "windows")]
+async fn discover_wsl_antigravity_rpcs(wsl_distros: &[String]) -> Vec<(String, Vec<u16>, String)> {
+    use crate::wsl::run_wsl_exec;
+
+    let mut results = Vec::new();
+    let script = r#"
+for p in /proc/[0-9]*/cmdline; do
+  pid=$(echo "$p" | cut -d/ -f3)
+  cmd=$(tr '\0' ' ' < "$p" 2>/dev/null)
+  case "$cmd" in
+    *language_server*--csrf_token*)
+      csrf=$(echo "$cmd" | sed -n 's/.*--csrf_token[= ]\([a-zA-Z0-9_-]*\).*/\1/p')
+      ports=$(ss -tlnp 2>/dev/null | grep "pid=$pid," | awk '{print $4}' | sed 's/.*://' | sort -u | tr '\n' ',' | sed 's/,$//')
+      if [ -n "$csrf" ] && [ -n "$ports" ]; then
+        echo "$ports|$csrf"
+      fi
+      ;;
+  esac
+done
+"#;
+
+    for distro in wsl_distros {
+        if let Ok(out) = run_wsl_exec(distro, &["sh", "-c", script], 5).await {
+            for line in out.lines() {
+                if let Some((ports_str, csrf)) = line.trim().split_once('|') {
+                    let ports: Vec<u16> = ports_str
+                        .split(',')
+                        .filter_map(|p| p.trim().parse::<u16>().ok())
+                        .collect();
+                    if !ports.is_empty() && !csrf.is_empty() {
+                        results.push((distro.clone(), ports, csrf.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    results
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn discover_wsl_antigravity_rpcs(_wsl_distros: &[String]) -> Vec<(String, Vec<u16>, String)> {
+    Vec::new()
 }
 
 #[async_trait]
@@ -340,15 +411,46 @@ impl ProviderAdapter for GoogleGeminiAdapter {
     async fn discover_sources(&self, ctx: &DiscoveryContext) -> Vec<DiscoveredSource> {
         let mut sources = Vec::new();
 
-        // 1. Live running Antigravity Language Server RPC (highest accuracy — matches Antigravity UI 1:1)
-        if let Some((port, csrf)) = discover_antigravity_local_rpc().await {
+        // 1. Live running Antigravity Language Server RPC on Windows (multi-port probe)
+        for (ports, csrf, pid_str) in discover_antigravity_local_rpcs().await {
+            let ports_csv = ports
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
             sources.push(DiscoveredSource {
-                id: "antigravity:local_rpc".to_string(),
+                id: format!("antigravity:local_rpc:{pid_str}"),
                 provider_id: ProviderId::Antigravity,
                 environment: SourceEnvironment::AntigravityRpc,
                 distro: None,
-                label: "Antigravity Local RPC".to_string(),
-                path_or_endpoint: format!("https://127.0.0.1:{port}|{csrf}"),
+                label: format!("Win11 · Antigravity RPC (PID {pid_str})"),
+                path_or_endpoint: format!("ports:{ports_csv}|{csrf}"),
+                account_hint: None,
+                active: false,
+            });
+        }
+
+        // 1b. Live running Antigravity Language Server inside active WSL2 distros (remote WSL workspaces!)
+        let mut unique_distros: Vec<String> = ctx
+            .wsl_homes
+            .iter()
+            .map(|h| h.distro.clone())
+            .collect();
+        unique_distros.sort();
+        unique_distros.dedup();
+        for (distro, ports, csrf) in discover_wsl_antigravity_rpcs(&unique_distros).await {
+            let ports_csv = ports
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            sources.push(DiscoveredSource {
+                id: format!("antigravity:wsl_rpc:{distro}"),
+                provider_id: ProviderId::Antigravity,
+                environment: SourceEnvironment::AntigravityRpc,
+                distro: Some(distro.clone()),
+                label: format!("WSL2 ({distro}) · Antigravity RPC"),
+                path_or_endpoint: format!("ports:{ports_csv}|{csrf}"),
                 account_hint: None,
                 active: false,
             });
@@ -419,48 +521,69 @@ impl ProviderAdapter for GoogleGeminiAdapter {
         all_sources: Vec<DiscoveredSource>,
     ) -> Result<ProviderQuotaSnapshot, ProviderError> {
         if source.environment == SourceEnvironment::AntigravityRpc {
-            let (base_url, csrf) = source
+            let (ports_part, csrf) = source
                 .path_or_endpoint
                 .split_once('|')
                 .ok_or_else(|| ProviderError::NotConfigured("Antigravity RPC endpoint unavailable".into()))?;
-            let url = format!("{base_url}/exa.language_server_pb.LanguageServerService/GetUserStatus");
+            let ports_csv = ports_part.strip_prefix("ports:").unwrap_or(ports_part);
+            let ports: Vec<u16> = ports_csv
+                .split(',')
+                .filter_map(|p| p.trim().parse::<u16>().ok())
+                .collect();
 
-            // Local loopback Antigravity RPC uses a self-signed localhost TLS cert
             let local_client = reqwest::Client::builder()
                 .danger_accept_invalid_certs(true)
-                .timeout(std::time::Duration::from_secs(6))
+                .timeout(std::time::Duration::from_secs(4))
                 .build()
                 .map_err(|e| ProviderError::Network(e.to_string()))?;
 
-            let resp = local_client
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .header("Connect-Protocol-Version", "1")
-                .header("X-Codeium-Csrf-Token", csrf)
-                .json(&serde_json::json!({
-                    "metadata": {
-                        "ideName": "antigravity",
-                        "extensionName": "antigravity",
-                        "locale": "en"
+            let req_body = serde_json::json!({
+                "metadata": {
+                    "ideName": "antigravity",
+                    "extensionName": "antigravity",
+                    "locale": "en"
+                }
+            });
+
+            let mut last_err = "Antigravity GetUserStatus did not respond on any listening port".to_string();
+            for port in ports {
+                for scheme in ["https", "http"] {
+                    let url = format!(
+                        "{scheme}://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/GetUserStatus"
+                    );
+                    let Ok(resp) = local_client
+                        .post(&url)
+                        .header("Content-Type", "application/json")
+                        .header("Connect-Protocol-Version", "1")
+                        .header("X-Codeium-Csrf-Token", csrf)
+                        .json(&req_body)
+                        .send()
+                        .await
+                    else {
+                        continue;
+                    };
+
+                    let status = resp.status();
+                    if !status.is_success() {
+                        last_err = format!("Antigravity port {port} returned HTTP {}", status.as_u16());
+                        continue;
                     }
-                }))
-                .send()
-                .await
-                .map_err(|e| ProviderError::Network(format!("Antigravity local RPC failed: {e}")))?;
-
-            let status = resp.status();
-            if !status.is_success() {
-                return Err(ProviderError::Network(format!(
-                    "Antigravity GetUserStatus returned HTTP {}",
-                    status.as_u16()
-                )));
+                    if let Ok(body) = resp.text().await {
+                        if let Ok(snap) = parse_antigravity_user_status_json(
+                            &body,
+                            source,
+                            all_sources.clone(),
+                            status.as_u16(),
+                        ) {
+                            if !snap.groups.is_empty() {
+                                return Ok(snap);
+                            }
+                        }
+                    }
+                }
             }
-            let body = resp
-                .text()
-                .await
-                .map_err(|e| ProviderError::Network(e.to_string()))?;
 
-            return parse_antigravity_user_status_json(&body, source, all_sources, status.as_u16());
+            return Err(ProviderError::Network(last_err));
         }
 
         let creds = read_gemini_oauth(Path::new(&source.path_or_endpoint)).ok_or_else(|| {

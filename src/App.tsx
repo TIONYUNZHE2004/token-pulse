@@ -107,7 +107,18 @@ export function App() {
       setNowMs(Date.now());
       setPopKey((k) => k + 1);
       playSyncChime();
-      showToast('Quotas Synced', 'All subscriptions refreshed');
+      const connectedCount = updated.providers.filter((p) => p.status === 'connected').length;
+      const total = updated.providers.length;
+      if (connectedCount === total) {
+        showToast('All Connected', `${connectedCount}/${total} subscriptions synced`);
+      } else {
+        showToast(
+          `Synced ${connectedCount}/${total}`,
+          `${total - connectedCount} need login or attention`
+        );
+      }
+    } catch (err) {
+      showToast('Sync Failed', err instanceof Error ? err.message : 'Check Connections tab');
     } finally {
       setTimeout(() => setRefreshing(false), 380);
     }

@@ -24,6 +24,7 @@ struct ClaudeCredentialsFile {
 #[serde(rename_all = "camelCase")]
 struct ClaudeOAuthBlock {
     access_token: String,
+    expires_at: Option<i64>,
     subscription_type: Option<String>,
     rate_limit_tier: Option<String>,
 }
@@ -214,6 +215,17 @@ impl ProviderAdapter for ClaudeAdapter {
             }
         }
 
+        // Sort so the freshest (highest expiresAt) Claude credentials across Win11 & WSL2 are tried first
+        sources.sort_by(|a, b| {
+            let exp_a = read_claude_creds(Path::new(&a.path_or_endpoint))
+                .and_then(|c| c.expires_at)
+                .unwrap_or(0);
+            let exp_b = read_claude_creds(Path::new(&b.path_or_endpoint))
+                .and_then(|c| c.expires_at)
+                .unwrap_or(0);
+            exp_b.cmp(&exp_a)
+        });
+
         sources
     }
 
@@ -284,9 +296,10 @@ impl ProviderAdapter for ClaudeAdapter {
         let retry_after = parse_retry_after(resp.headers());
 
         if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(ProviderError::AuthExpired(
-                "Claude OAuth token expired — run `claude` to refresh your login".to_string(),
-            ));
+            return Err(ProviderError::AuthExpired(format!(
+                "Claude token expired ({}) — run `claude` once in that terminal to refresh, then click Test",
+                source.label
+            )));
         }
         if status.as_u16() == 429 {
             return Err(ProviderError::RateLimited {

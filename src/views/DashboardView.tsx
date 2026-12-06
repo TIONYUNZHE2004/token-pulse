@@ -940,10 +940,20 @@ export function DashboardView({
                           </div>
                         </div>
                       </div>
-                      <Keycap wide title="Test source" onClick={onRefresh}>
-                        Test
+                      <Keycap wide title="Test source" onClick={onRefresh} disabled={refreshing}>
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                        {refreshing ? 'Testing…' : 'Test'}
                       </Keycap>
                     </div>
+
+                    {p.lastError && p.status !== 'connected' && (
+                      <div
+                        className="nb-well rounded-[12px] px-3.5 py-2.5 text-[12px] leading-snug"
+                        style={{ color: 'var(--nb-ring-warn)' }}
+                      >
+                        {p.lastError}
+                      </div>
+                    )}
 
                     {p.discoveredSources.length > 0 ? (
                       <div className="space-y-2">

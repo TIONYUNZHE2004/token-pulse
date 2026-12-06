@@ -5,7 +5,7 @@ use crate::models::{
 use crate::providers::chatgpt::ChatGptCodexAdapter;
 use crate::providers::claude::ClaudeAdapter;
 use crate::providers::google::GoogleGeminiAdapter;
-use crate::providers::{select_preferred_source, DiscoveryContext, ProviderAdapter, ProviderError};
+use crate::providers::{DiscoveryContext, ProviderAdapter, ProviderError};
 use crate::storage::LocalStorage;
 use crate::wsl::discover_running_wsl_homes;
 use chrono::Utc;
@@ -122,34 +122,68 @@ pub async fn poll_all_providers(
 
         set.spawn(async move {
             let sources = adapter.discover_sources(&ctx_clone).await;
-            let chosen = select_preferred_source(&sources, pref.as_deref()).cloned();
-            let result = match chosen {
-                Some(mut src) => {
-                    src.active = true;
-                    let marked: Vec<_> = sources
-                        .into_iter()
-                        .map(|mut s| {
-                            s.active = s.id == src.id;
-                            s
-                        })
-                        .collect();
-                    tokio::time::timeout(
-                        Duration::from_secs(12),
-                        adapter.fetch_quota(&ctx_clone, &src, marked),
-                    )
-                    .await
-                    .unwrap_or_else(|_| Err(ProviderError::Network("Request timed out (12s)".into())))
+            if sources.is_empty() {
+                return (
+                    pid,
+                    prev,
+                    Vec::new(),
+                    Err(ProviderError::NotConfigured(format!(
+                        "No {} credentials found on Windows or running WSL2 distros",
+                        pid.display_name()
+                    ))),
+                );
+            }
+
+            // Build ordered candidate queue: user-pinned source first, then automatic fallback through all discovered sources
+            let mut ordered_candidates = Vec::new();
+            if let Some(pref_id) = pref.as_deref() {
+                if let Some(found) = sources.iter().find(|s| s.id == pref_id) {
+                    ordered_candidates.push(found.clone());
                 }
-                None => Err(ProviderError::NotConfigured(format!(
-                    "No {} credentials found on Windows or running WSL2 distros",
+            }
+            for s in &sources {
+                if !ordered_candidates.iter().any(|c| c.id == s.id) {
+                    ordered_candidates.push(s.clone());
+                }
+            }
+
+            let mut last_err: Option<ProviderError> = None;
+            for candidate in ordered_candidates {
+                let marked: Vec<_> = sources
+                    .iter()
+                    .cloned()
+                    .map(|mut s| {
+                        s.active = s.id == candidate.id;
+                        s
+                    })
+                    .collect();
+
+                let attempt = tokio::time::timeout(
+                    Duration::from_secs(12),
+                    adapter.fetch_quota(&ctx_clone, &candidate, marked),
+                )
+                .await
+                .unwrap_or_else(|_| Err(ProviderError::Network("Request timed out (12s)".into())));
+
+                match attempt {
+                    Ok(snap) => return (pid, prev, sources, Ok(snap)),
+                    Err(err) => {
+                        last_err = Some(err);
+                    }
+                }
+            }
+
+            let final_err = last_err.unwrap_or_else(|| {
+                ProviderError::NotConfigured(format!(
+                    "Unable to fetch {} quota from any discovered source",
                     pid.display_name()
-                ))),
-            };
-            (pid, prev, result)
+                ))
+            });
+            (pid, prev, sources, Err(final_err))
         });
     }
 
-    while let Some(Ok((pid, prev, result))) = set.join_next().await {
+    while let Some(Ok((pid, prev, discovered_sources, result))) = set.join_next().await {
         match result {
             Ok(snap) => {
                 {
@@ -194,11 +228,16 @@ pub async fn poll_all_providers(
                         existing.stale = true;
                         existing.status = status;
                         existing.last_error = Some(err.to_string());
+                        if !discovered_sources.is_empty() {
+                            existing.discovered_sources = discovered_sources;
+                        }
                         existing
                     }
                     _ => {
                         let mut s = ProviderQuotaSnapshot::not_configured(pid, err.to_string());
                         s.status = status;
+                        // ALWAYS preserve discovered_sources so user sees Win11 & WSL2 paths even on 401!
+                        s.discovered_sources = discovered_sources;
                         s
                     }
                 };

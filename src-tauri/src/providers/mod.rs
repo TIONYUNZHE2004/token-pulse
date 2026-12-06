@@ -59,6 +59,7 @@ pub trait ProviderAdapter: Send + Sync {
 }
 
 /// Picks the user-selected source if available, otherwise prefers native then WSL2.
+#[allow(dead_code)]
 pub fn select_preferred_source<'a>(
     sources: &'a [DiscoveredSource],
     preferred_id: Option<&str>,

@@ -169,7 +169,7 @@ pub fn default_provider_snapshots() -> Vec<ProviderQuotaSnapshot> {
     vec![
         ProviderQuotaSnapshot::not_configured(
             ProviderId::Antigravity,
-            "Sign in with Antigravity or Gemini CLI to sync live quotas",
+            "Install and sign in to Antigravity CLI (`agy`) on Windows or WSL2 to sync live quotas",
         ),
         ProviderQuotaSnapshot::not_configured(
             ProviderId::Claude,

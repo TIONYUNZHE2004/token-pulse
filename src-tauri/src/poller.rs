@@ -128,7 +128,7 @@ pub async fn poll_all_providers(
                     prev,
                     Vec::new(),
                     Err(ProviderError::NotConfigured(format!(
-                        "No {} credentials found on Windows or running WSL2 distros",
+                        "No {} CLI or credentials found on Windows or running WSL2 distros",
                         pid.display_name()
                     ))),
                 );
@@ -159,11 +159,11 @@ pub async fn poll_all_providers(
                     .collect();
 
                 let attempt = tokio::time::timeout(
-                    Duration::from_secs(12),
+                    Duration::from_secs(25),
                     adapter.fetch_quota(&ctx_clone, &candidate, marked),
                 )
                 .await
-                .unwrap_or_else(|_| Err(ProviderError::Network("Request timed out (12s)".into())));
+                .unwrap_or_else(|_| Err(ProviderError::Network("Request timed out (25s)".into())));
 
                 match attempt {
                     Ok(snap) => return (pid, prev, sources, Ok(snap)),

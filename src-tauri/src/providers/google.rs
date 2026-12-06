@@ -2,197 +2,267 @@ use crate::models::{
     seconds_until_iso, DiscoveredSource, ProviderId, ProviderQuotaSnapshot, ProviderStatus,
     QuotaGroup, QuotaWindow, SourceEnvironment,
 };
-use crate::providers::{parse_retry_after, DiscoveryContext, ProviderAdapter, ProviderError};
+use crate::providers::{DiscoveryContext, ProviderAdapter, ProviderError};
+use crate::wsl::{run_local_silent, run_wsl_exec_as_user};
 use async_trait::async_trait;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
-const CLOUDCODE_LOAD_URL: &str = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
-const CLOUDCODE_QUOTA_URL: &str = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 const FIVE_HOURS_SECS: u64 = 5 * 3600;
 const SEVEN_DAYS_SECS: u64 = 7 * 24 * 3600;
+const AGY_TIMEOUT_SECS: u64 = 22;
 
 pub struct GoogleGeminiAdapter;
 
 #[derive(Debug, Deserialize)]
-struct GeminiOAuthCreds {
-    access_token: String,
+struct AgyUsageEnvelope {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    response: Option<String>,
+    #[serde(default)]
+    command: Option<AgyUsageCommand>,
+    #[serde(default)]
+    groups: Option<Vec<AgyUsageGroup>>,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LoadCodeAssistResponse {
-    cloudaicompanion_project: Option<String>,
-    current_tier: Option<GoogleTierInfo>,
+struct AgyUsageCommand {
+    #[serde(default)]
+    data: Option<AgyUsageData>,
 }
 
 #[derive(Debug, Deserialize)]
-struct GoogleTierInfo {
+struct AgyUsageData {
+    #[serde(default)]
+    groups: Vec<AgyUsageGroup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AgyUsageGroup {
+    #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    buckets: Vec<AgyUsageBucket>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AgyUsageBucket {
+    #[serde(default)]
     id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RetrieveUserQuotaResponse {
-    buckets: Option<Vec<GoogleQuotaBucket>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GoogleQuotaBucket {
-    model_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    window: Option<String>,
+    #[serde(default, alias = "remainingFraction")]
     remaining_fraction: Option<f64>,
+    #[serde(default, alias = "resetTime")]
     reset_time: Option<String>,
 }
 
-// --- Antigravity local Connect-RPC GetUserStatus schema (per CodexBar / AI-Usage-for-Windows) ---
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AntigravityUserStatusResponse {
-    user_status: Option<AntigravityUserStatus>,
+fn normalize_reset_time(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let dt = DateTime::parse_from_rfc3339(trimmed).ok()?;
+    // `agy usage --json` emits 1970-01-01T00:00:00Z when a rolling window is untouched (100% left).
+    if dt.timestamp() <= 0 {
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AntigravityUserStatus {
-    email: Option<String>,
-    cascade_model_config_data: Option<AntigravityModelConfigData>,
+fn extract_json_payload(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('{') && trimmed.ends_with('}') {
+        return trimmed;
+    }
+    for line in trimmed.lines().rev() {
+        let candidate = line.trim();
+        if candidate.starts_with('{') && candidate.ends_with('}') {
+            return candidate;
+        }
+    }
+    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        if start < end {
+            return &trimmed[start..=end];
+        }
+    }
+    trimmed
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AntigravityModelConfigData {
-    client_model_configs: Option<Vec<AntigravityClientModelConfig>>,
+fn classify_group(raw_name: &str, index: usize) -> (String, String) {
+    let lower = raw_name.to_ascii_lowercase();
+    if lower.contains("claude") || lower.contains("gpt") || lower.contains("3p") {
+        ("ag-claude-gpt".to_string(), "Claude & GPT Models".to_string())
+    } else if lower.contains("gemini") {
+        ("ag-gemini".to_string(), "Gemini Models".to_string())
+    } else {
+        let slug: String = lower
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let trimmed_slug = slug.trim_matches('-');
+        let id = if trimmed_slug.is_empty() {
+            format!("ag-group-{index}")
+        } else {
+            format!("ag-{trimmed_slug}")
+        };
+        let title = if raw_name.trim().is_empty() {
+            format!("Model Pool {}", index + 1)
+        } else {
+            raw_name.trim().to_string()
+        };
+        (id, title)
+    }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AntigravityClientModelConfig {
-    label: Option<String>,
-    model_or_alias: Option<AntigravityModelAlias>,
-    quota_info: Option<AntigravityQuotaInfo>,
+fn is_weekly_bucket(bucket: &AgyUsageBucket) -> bool {
+    let win = bucket.window.as_deref().unwrap_or("").to_ascii_lowercase();
+    let id = bucket.id.as_deref().unwrap_or("").to_ascii_lowercase();
+    let name = bucket.name.as_deref().unwrap_or("").to_ascii_lowercase();
+    win.contains("week") || win.contains("7d") || id.contains("week") || name.contains("week")
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AntigravityModelAlias {
-    model: Option<String>,
+fn is_five_hour_bucket(bucket: &AgyUsageBucket) -> bool {
+    let win = bucket.window.as_deref().unwrap_or("").to_ascii_lowercase();
+    let id = bucket.id.as_deref().unwrap_or("").to_ascii_lowercase();
+    let name = bucket.name.as_deref().unwrap_or("").to_ascii_lowercase();
+    win.contains("5h")
+        || win.contains("five")
+        || win.contains("5_hour")
+        || id.contains("5h")
+        || name.contains("five hour")
+        || name.contains("5-hour")
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AntigravityQuotaInfo {
-    remaining_fraction: Option<f64>,
-    reset_time: Option<String>,
-    weekly_remaining_fraction: Option<f64>,
-    weekly_reset_time: Option<String>,
+fn classify_agy_error(raw: &str) -> ProviderError {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("unauth")
+        || lower.contains("not logged in")
+        || lower.contains("not signed in")
+        || lower.contains("sign in")
+        || lower.contains("login")
+        || lower.contains("401")
+        || lower.contains("403")
+        || lower.contains("expired")
+        || lower.contains("credential")
+    {
+        return ProviderError::AuthExpired(
+            "Antigravity CLI not authenticated — run `agy` to sign in".to_string(),
+        );
+    }
+    if lower.contains("429") || lower.contains("rate limit") {
+        return ProviderError::RateLimited {
+            retry_after_secs: None,
+            message: "Antigravity CLI quota query rate limited".to_string(),
+        };
+    }
+    let summary = raw.lines().last().unwrap_or(raw).trim();
+    ProviderError::Network(format!("Antigravity CLI (`agy usage`) failed: {summary}"))
 }
 
-fn read_gemini_oauth(path: &Path) -> Option<GeminiOAuthCreds> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&raw).ok()
-}
-
-/// Parses Antigravity's `GetUserStatus` Connect-RPC response into two groups:
-/// 1) "Gemini Models" (Weekly + 5-Hour)
-/// 2) "Claude & GPT Models" (Weekly + 5-Hour)
-pub fn parse_antigravity_user_status_json(
-    body: &str,
+/// Parses the JSON emitted by `agy usage --json` into Google AI Pro quota groups:
+/// - "Gemini Models" (Weekly + 5-Hour)
+/// - "Claude & GPT Models" (Weekly + 5-Hour)
+pub fn parse_agy_usage_json(
+    raw_output: &str,
     source: &DiscoveredSource,
     all_sources: Vec<DiscoveredSource>,
-    http_status: u16,
 ) -> Result<ProviderQuotaSnapshot, ProviderError> {
-    let payload: AntigravityUserStatusResponse =
-        serde_json::from_str(body).map_err(|e| ProviderError::Parse(e.to_string()))?;
-    let now = Utc::now();
+    let json_slice = extract_json_payload(raw_output);
+    let envelope: AgyUsageEnvelope =
+        serde_json::from_str(json_slice).map_err(|e| ProviderError::Parse(e.to_string()))?;
 
-    let status = payload
-        .user_status
-        .ok_or_else(|| ProviderError::Parse("Missing userStatus in GetUserStatus response".into()))?;
-    let configs = status
-        .cascade_model_config_data
-        .and_then(|d| d.client_model_configs)
+    if let Some(status) = envelope.status.as_deref() {
+        if !status.eq_ignore_ascii_case("success") {
+            let detail = envelope
+                .error
+                .or(envelope.response)
+                .unwrap_or_else(|| format!("agy usage returned status {status}"));
+            return Err(classify_agy_error(&detail));
+        }
+    }
+
+    let raw_groups = envelope
+        .command
+        .and_then(|c| c.data)
+        .map(|d| d.groups)
+        .or(envelope.groups)
         .unwrap_or_default();
 
-    let mut gemini_5h: Option<(f64, Option<String>)> = None;
-    let mut gemini_wk: Option<(f64, Option<String>)> = None;
-    let mut other_5h: Option<(f64, Option<String>)> = None;
-    let mut other_wk: Option<(f64, Option<String>)> = None;
-
-    for cfg in &configs {
-        let Some(qi) = &cfg.quota_info else {
-            continue;
-        };
-        let label = cfg.label.as_deref().unwrap_or("").to_ascii_lowercase();
-        let model = cfg
-            .model_or_alias
-            .as_ref()
-            .and_then(|m| m.model.as_deref())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-
-        let is_claude_or_gpt = label.contains("claude")
-            || label.contains("gpt")
-            || model.contains("claude")
-            || model.contains("gpt")
-            || model.contains("openai");
-
-        if let Some(frac) = qi.remaining_fraction {
-            let pct = (frac.clamp(0.0, 1.0)) * 100.0;
-            let slot = if is_claude_or_gpt {
-                &mut other_5h
-            } else {
-                &mut gemini_5h
-            };
-            match slot {
-                Some((prev, _)) if *prev <= pct => {}
-                _ => *slot = Some((pct, qi.reset_time.clone())),
-            }
-        }
-
-        if let Some(w_frac) = qi.weekly_remaining_fraction {
-            let pct = (w_frac.clamp(0.0, 1.0)) * 100.0;
-            let slot = if is_claude_or_gpt {
-                &mut other_wk
-            } else {
-                &mut gemini_wk
-            };
-            match slot {
-                Some((prev, _)) if *prev <= pct => {}
-                _ => *slot = Some((pct, qi.weekly_reset_time.clone())),
-            }
-        }
-    }
-
-    let make_win = |id: &str, label: &str, secs: u64, slot: Option<(f64, Option<String>)>| {
-        slot.map(|(rem, reset)| QuotaWindow {
-            id: id.to_string(),
-            label: label.to_string(),
-            remaining_percent: rem,
-            window_seconds: secs,
-            reset_in_seconds: reset.as_deref().and_then(|r| seconds_until_iso(r, now)),
-            resets_at: reset,
-        })
-    };
-
+    let now = Utc::now();
     let mut groups = Vec::new();
-    if gemini_wk.is_some() || gemini_5h.is_some() {
-        groups.push(QuotaGroup {
-            id: "ag-gemini".to_string(),
-            title: "Gemini Models".to_string(),
-            weekly_window: make_win("ag-gemini-weekly", "Weekly Limit Remaining", SEVEN_DAYS_SECS, gemini_wk),
-            five_hour_window: make_win("ag-gemini-5h", "5-Hour Limit Remaining", FIVE_HOURS_SECS, gemini_5h),
-        });
+
+    for (idx, grp) in raw_groups.iter().enumerate() {
+        let (group_id, group_title) = classify_group(grp.name.as_deref().unwrap_or(""), idx);
+        let mut weekly_window: Option<QuotaWindow> = None;
+        let mut five_hour_window: Option<QuotaWindow> = None;
+
+        for bucket in &grp.buckets {
+            let Some(frac) = bucket.remaining_fraction else {
+                continue;
+            };
+            let remaining_percent = (frac.clamp(0.0, 1.0)) * 100.0;
+            let resets_at = normalize_reset_time(bucket.reset_time.as_deref());
+            let reset_in_seconds = resets_at
+                .as_deref()
+                .and_then(|iso| seconds_until_iso(iso, now));
+
+            if is_weekly_bucket(bucket) {
+                let win = QuotaWindow {
+                    id: bucket
+                        .id
+                        .clone()
+                        .unwrap_or_else(|| format!("{group_id}-weekly")),
+                    label: "Weekly Limit Remaining".to_string(),
+                    remaining_percent,
+                    window_seconds: SEVEN_DAYS_SECS,
+                    resets_at,
+                    reset_in_seconds,
+                };
+                match &weekly_window {
+                    Some(prev) if prev.remaining_percent <= win.remaining_percent => {}
+                    _ => weekly_window = Some(win),
+                }
+            } else if is_five_hour_bucket(bucket) {
+                let win = QuotaWindow {
+                    id: bucket
+                        .id
+                        .clone()
+                        .unwrap_or_else(|| format!("{group_id}-5h")),
+                    label: "5-Hour Limit Remaining".to_string(),
+                    remaining_percent,
+                    window_seconds: FIVE_HOURS_SECS,
+                    resets_at,
+                    reset_in_seconds,
+                };
+                match &five_hour_window {
+                    Some(prev) if prev.remaining_percent <= win.remaining_percent => {}
+                    _ => five_hour_window = Some(win),
+                }
+            }
+        }
+
+        if weekly_window.is_some() || five_hour_window.is_some() {
+            groups.push(QuotaGroup {
+                id: group_id,
+                title: group_title,
+                weekly_window,
+                five_hour_window,
+            });
+        }
     }
-    if other_wk.is_some() || other_5h.is_some() {
-        groups.push(QuotaGroup {
-            id: "ag-claude-gpt".to_string(),
-            title: "Claude & GPT Models".to_string(),
-            weekly_window: make_win("ag-other-weekly", "Weekly Limit Remaining", SEVEN_DAYS_SECS, other_wk),
-            five_hour_window: make_win("ag-other-5h", "5-Hour Limit Remaining", FIVE_HOURS_SECS, other_5h),
-        });
+
+    if groups.is_empty() {
+        return Err(ProviderError::Parse(
+            "Antigravity CLI returned no quota groups".to_string(),
+        ));
     }
 
     Ok(ProviderQuotaSnapshot {
@@ -202,206 +272,83 @@ pub fn parse_antigravity_user_status_json(
         status: ProviderStatus::Connected,
         source_env: source.environment.clone(),
         source_label: source.label.clone(),
-        account_label: status.email.or_else(|| source.account_hint.clone()),
-        groups,
-        last_synced_at: Some(now.to_rfc3339()),
-        stale: false,
-        last_error: None,
-        http_status: Some(http_status),
-        discovered_sources: all_sources,
-    })
-}
-
-/// Groups Google Cloud Code Assist / Gemini CLI quota buckets into
-/// "Gemini Models" and "Claude & GPT Models".
-pub fn parse_google_quota_json(
-    body: &str,
-    plan_badge: String,
-    source: &DiscoveredSource,
-    all_sources: Vec<DiscoveredSource>,
-    http_status: u16,
-) -> Result<ProviderQuotaSnapshot, ProviderError> {
-    let payload: RetrieveUserQuotaResponse =
-        serde_json::from_str(body).map_err(|e| ProviderError::Parse(e.to_string()))?;
-    let now = Utc::now();
-
-    let buckets = payload.buckets.unwrap_or_default();
-    let mut gemini_min: Option<(f64, Option<String>)> = None;
-    let mut other_min: Option<(f64, Option<String>)> = None;
-
-    for b in &buckets {
-        let remaining = (b.remaining_fraction.unwrap_or(1.0).clamp(0.0, 1.0)) * 100.0;
-        let model = b.model_id.as_deref().unwrap_or("").to_ascii_lowercase();
-        let target = if model.contains("claude") || model.contains("gpt") || model.contains("openai")
-        {
-            &mut other_min
-        } else {
-            &mut gemini_min
-        };
-        match target {
-            Some((prev, _)) if *prev <= remaining => {}
-            _ => *target = Some((remaining, b.reset_time.clone())),
-        }
-    }
-
-    let mut groups = Vec::new();
-    if let Some((rem, reset)) = gemini_min {
-        groups.push(QuotaGroup {
-            id: "ag-gemini".to_string(),
-            title: "Gemini Models".to_string(),
-            weekly_window: None,
-            five_hour_window: Some(QuotaWindow {
-                id: "ag-gemini-5h".to_string(),
-                label: "5-Hour Limit Remaining".to_string(),
-                remaining_percent: rem,
-                window_seconds: FIVE_HOURS_SECS,
-                reset_in_seconds: reset.as_deref().and_then(|r| seconds_until_iso(r, now)),
-                resets_at: reset,
-            }),
-        });
-    }
-    if let Some((rem, reset)) = other_min {
-        groups.push(QuotaGroup {
-            id: "ag-claude-gpt".to_string(),
-            title: "Claude & GPT Models".to_string(),
-            weekly_window: Some(QuotaWindow {
-                id: "ag-other-weekly".to_string(),
-                label: "Weekly Limit Remaining".to_string(),
-                remaining_percent: rem,
-                window_seconds: SEVEN_DAYS_SECS,
-                reset_in_seconds: reset.as_deref().and_then(|r| seconds_until_iso(r, now)),
-                resets_at: reset,
-            }),
-            five_hour_window: None,
-        });
-    }
-
-    Ok(ProviderQuotaSnapshot {
-        provider_id: ProviderId::Antigravity,
-        display_name: "Google AI Pro".to_string(),
-        plan_badge,
-        status: ProviderStatus::Connected,
-        source_env: source.environment.clone(),
-        source_label: source.label.clone(),
         account_label: source.account_hint.clone(),
         groups,
         last_synced_at: Some(now.to_rfc3339()),
         stale: false,
         last_error: None,
-        http_status: Some(http_status),
+        http_status: Some(200),
         discovered_sources: all_sources,
     })
 }
 
-/// Discovers ALL listening loopback/wildcard ports and CSRF tokens for running Antigravity
-/// or `agy` language server processes on Windows without flashing a console window.
-#[cfg(target_os = "windows")]
-async fn discover_antigravity_local_rpcs() -> Vec<(Vec<u16>, String, String)> {
-    use crate::wsl::run_local_silent;
+async fn find_native_agy_binary(ctx: &DiscoveryContext) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
 
-    let ps_script = r#"
-$procs = Get-CimInstance Win32_Process | Where-Object {
-  ($_.Name -like '*language_server*' -or $_.Name -like '*antigravity*' -or $_.Name -like 'agy*') -and
-  ($_.CommandLine -match '--csrf_token' -or $_.CommandLine -match '--extension_server_csrf_token')
-}
-foreach ($proc in $procs) {
-  $csrf = $null
-  if ($proc.CommandLine -match '--csrf_token[=\s]+([a-zA-Z0-9_-]+)') { $csrf = $Matches[1] }
-  elseif ($proc.CommandLine -match '--extension_server_csrf_token[=\s]+([a-zA-Z0-9_-]+)') { $csrf = $Matches[1] }
-  if (-not $csrf) { continue }
-  $ports = @()
-  $conns = Get-NetTCPConnection -OwningProcess $proc.ProcessId -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.LocalAddress -in @('127.0.0.1','::1','0.0.0.0','::','::ffff:127.0.0.1') }
-  foreach ($c in $conns) { $ports += $c.LocalPort }
-  if ($proc.CommandLine -match '--extension_server_port[=\s]+(\d+)') {
-    $extPort = [int]$Matches[1]
-    if ($ports -notcontains $extPort) { $ports += $extPort }
-  }
-  $uniquePorts = ($ports | Select-Object -Unique) -join ','
-  if ($uniquePorts) {
-    Write-Output "$($proc.ProcessId)|$uniquePorts|$csrf"
-  }
-}
-"#;
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let base = PathBuf::from(local_app_data);
+            candidates.push(base.join("agy").join("bin").join("agy.exe"));
+            candidates.push(base.join("agy").join("bin").join("agy.cmd"));
+            candidates.push(base.join("Programs").join("antigravity").join("bin").join("agy.exe"));
+            candidates.push(base.join("Programs").join("antigravity").join("bin").join("agy.cmd"));
+        }
+        if let Some(home) = &ctx.native_home {
+            candidates.push(home.join(".local").join("bin").join("agy.exe"));
+            candidates.push(home.join(".local").join("bin").join("agy.cmd"));
+            candidates.push(home.join(".antigravity").join("bin").join("agy.exe"));
+        }
+    }
 
-    let Ok(out) = run_local_silent(
-        "powershell.exe",
-        &["-NoProfile", "-NonInteractive", "-Command", ps_script],
-        None,
-        6,
-    )
-    .await
-    else {
-        return Vec::new();
-    };
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(home) = &ctx.native_home {
+            candidates.push(home.join(".local").join("bin").join("agy"));
+        }
+        candidates.push(PathBuf::from("/usr/local/bin/agy"));
+        candidates.push(PathBuf::from("/usr/bin/agy"));
+    }
 
-    let mut found = Vec::new();
-    for line in out.lines() {
-        let parts: Vec<&str> = line.trim().split('|').collect();
-        if parts.len() == 3 {
-            let pid_str = parts[0].to_string();
-            let ports: Vec<u16> = parts[1]
-                .split(',')
-                .filter_map(|p| p.trim().parse::<u16>().ok())
-                .collect();
-            let csrf = parts[2].to_string();
-            if !ports.is_empty() && !csrf.is_empty() {
-                found.push((ports, csrf, pid_str));
+    for cand in candidates {
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+
+    // Fallback: locate `agy` on system PATH silently
+    #[cfg(target_os = "windows")]
+    let lookup = run_local_silent("where.exe", &["agy"], None, 3).await;
+    #[cfg(not(target_os = "windows"))]
+    let lookup = run_local_silent("which", &["agy"], None, 3).await;
+
+    if let Ok(out) = lookup {
+        for line in out.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && Path::new(trimmed).is_file() {
+                return Some(PathBuf::from(trimmed));
             }
         }
     }
-    found
+
+    None
 }
 
-#[cfg(not(target_os = "windows"))]
-async fn discover_antigravity_local_rpcs() -> Vec<(Vec<u16>, String, String)> {
-    Vec::new()
-}
-
-/// Also discovers Antigravity language server running inside active WSL2 distros
-/// (when Antigravity IDE is connected to a WSL2 remote workspace!).
-#[cfg(target_os = "windows")]
-async fn discover_wsl_antigravity_rpcs(wsl_distros: &[String]) -> Vec<(String, Vec<u16>, String)> {
-    use crate::wsl::run_wsl_exec;
-
-    let mut results = Vec::new();
-    let script = r#"
-for p in /proc/[0-9]*/cmdline; do
-  pid=$(echo "$p" | cut -d/ -f3)
-  cmd=$(tr '\0' ' ' < "$p" 2>/dev/null)
-  case "$cmd" in
-    *language_server*csrf_token*|*antigravity*csrf_token*|*agy*csrf_token*)
-      csrf=$(echo "$cmd" | sed -n 's/.*--\(extension_server_\)\{0,1\}csrf_token[= ]\([a-zA-Z0-9_-]*\).*/\2/p')
-      ports=$(ss -tlnp 2>/dev/null | grep "pid=$pid," | awk '{print $4}' | sed 's/.*://' | sort -u | tr '\n' ',' | sed 's/,$//')
-      if [ -n "$csrf" ] && [ -n "$ports" ]; then
-        echo "$ports|$csrf"
-      fi
-      ;;
-  esac
-done
-"#;
-
-    for distro in wsl_distros {
-        if let Ok(out) = run_wsl_exec(distro, &["sh", "-c", script], 5).await {
-            for line in out.lines() {
-                if let Some((ports_str, csrf)) = line.trim().split_once('|') {
-                    let ports: Vec<u16> = ports_str
-                        .split(',')
-                        .filter_map(|p| p.trim().parse::<u16>().ok())
-                        .collect();
-                    if !ports.is_empty() && !csrf.is_empty() {
-                        results.push((distro.clone(), ports, csrf.to_string()));
-                    }
-                }
-            }
+async fn run_native_agy_usage(bin_path: &str) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let lower = bin_path.to_ascii_lowercase();
+        if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            return run_local_silent(
+                "cmd.exe",
+                &["/C", bin_path, "usage", "--json"],
+                None,
+                AGY_TIMEOUT_SECS,
+            )
+            .await;
         }
     }
-    results
-}
-
-#[cfg(not(target_os = "windows"))]
-async fn discover_wsl_antigravity_rpcs(_wsl_distros: &[String]) -> Vec<(String, Vec<u16>, String)> {
-    Vec::new()
+    run_local_silent(bin_path, &["usage", "--json"], None, AGY_TIMEOUT_SECS).await
 }
 
 #[async_trait]
@@ -412,101 +359,88 @@ impl ProviderAdapter for GoogleGeminiAdapter {
 
     async fn discover_sources(&self, ctx: &DiscoveryContext) -> Vec<DiscoveredSource> {
         let mut sources = Vec::new();
+        let mut seen_native = HashSet::new();
 
-        // 1. Live running Antigravity Language Server RPC on Windows (multi-port probe)
-        for (ports, csrf, pid_str) in discover_antigravity_local_rpcs().await {
-            let ports_csv = ports
-                .iter()
-                .map(|p| p.to_string())
-                .collect::<Vec<_>>()
-                .join(",");
-            sources.push(DiscoveredSource {
-                id: format!("antigravity:local_rpc:{pid_str}"),
-                provider_id: ProviderId::Antigravity,
-                environment: SourceEnvironment::AntigravityRpc,
-                distro: None,
-                label: format!("Win11 · Antigravity RPC (PID {pid_str})"),
-                path_or_endpoint: format!("ports:{ports_csv}|{csrf}"),
-                account_hint: None,
-                active: false,
-            });
-        }
-
-        // 1b. Live running Antigravity Language Server inside active WSL2 distros (remote WSL workspaces!)
-        let mut unique_distros: Vec<String> = ctx
-            .wsl_homes
-            .iter()
-            .map(|h| h.distro.clone())
-            .collect();
-        unique_distros.sort();
-        unique_distros.dedup();
-        for (distro, ports, csrf) in discover_wsl_antigravity_rpcs(&unique_distros).await {
-            let ports_csv = ports
-                .iter()
-                .map(|p| p.to_string())
-                .collect::<Vec<_>>()
-                .join(",");
-            sources.push(DiscoveredSource {
-                id: format!("antigravity:wsl_rpc:{distro}"),
-                provider_id: ProviderId::Antigravity,
-                environment: SourceEnvironment::AntigravityRpc,
-                distro: Some(distro.clone()),
-                label: format!("WSL2 ({distro}) · Antigravity RPC"),
-                path_or_endpoint: format!("ports:{ports_csv}|{csrf}"),
-                account_hint: None,
-                active: false,
-            });
-        }
-
-        // 2. Explicit custom env override
-        if let Ok(custom_path) = std::env::var("TOKENPULSE_GEMINI_CREDENTIALS") {
-            let path = Path::new(&custom_path);
-            if path.exists() {
+        // 1. Optional custom binary override (`TOKENPULSE_AGY_BIN`)
+        if let Ok(custom_bin) = std::env::var("TOKENPULSE_AGY_BIN") {
+            let trimmed = custom_bin.trim();
+            if !trimmed.is_empty() && Path::new(trimmed).is_file() {
+                seen_native.insert(trimmed.to_ascii_lowercase());
                 sources.push(DiscoveredSource {
-                    id: "antigravity:custom_env".to_string(),
+                    id: "antigravity:agy:custom".to_string(),
                     provider_id: ProviderId::Antigravity,
                     environment: ctx.native_env(),
                     distro: None,
-                    label: "Custom · Gemini Credentials".to_string(),
-                    path_or_endpoint: custom_path,
+                    label: "Custom · Antigravity CLI (agy)".to_string(),
+                    path_or_endpoint: trimmed.to_string(),
                     account_hint: None,
                     active: false,
                 });
             }
         }
 
-        // 3. Gemini CLI OAuth on native host
-        if let Some(home) = &ctx.native_home {
-            let oauth_path = home.join(".gemini").join("oauth_creds.json");
-            if oauth_path.exists() {
+        // 2. Native host Antigravity CLI (`agy`)
+        if let Some(native_bin) = find_native_agy_binary(ctx).await {
+            let bin_str = native_bin.to_string_lossy().to_string();
+            if seen_native.insert(bin_str.to_ascii_lowercase()) {
                 sources.push(DiscoveredSource {
-                    id: "antigravity:gemini-cli:native".to_string(),
+                    id: "antigravity:agy:native".to_string(),
                     provider_id: ProviderId::Antigravity,
                     environment: ctx.native_env(),
                     distro: None,
                     label: if cfg!(target_os = "windows") {
-                        "Win11 · Gemini CLI".to_string()
+                        "Win11 · Antigravity CLI (agy)".to_string()
                     } else {
-                        "Local · Gemini CLI".to_string()
+                        "Local · Antigravity CLI (agy)".to_string()
                     },
-                    path_or_endpoint: oauth_path.to_string_lossy().to_string(),
+                    path_or_endpoint: bin_str,
                     account_hint: None,
                     active: false,
                 });
             }
         }
 
-        // 4. Gemini CLI OAuth inside running WSL2 distros
+        // 3. Antigravity CLI (`agy`) inside currently running WSL2 distros
         for wsl in &ctx.wsl_homes {
-            let oauth_path = wsl.path.join(".gemini").join("oauth_creds.json");
-            if oauth_path.exists() {
+            let user_local_unc = wsl.path.join(".local").join("bin").join("agy");
+            let usr_local_unc =
+                PathBuf::from(format!(r"\\wsl.localhost\{}\usr\local\bin\agy", wsl.distro));
+            let usr_bin_unc =
+                PathBuf::from(format!(r"\\wsl.localhost\{}\usr\bin\agy", wsl.distro));
+
+            let linux_bin = if user_local_unc.is_file() {
+                Some(format!("/home/{}/.local/bin/agy", wsl.username))
+            } else if usr_local_unc.is_file() {
+                Some("/usr/local/bin/agy".to_string())
+            } else if usr_bin_unc.is_file() {
+                Some("/usr/bin/agy".to_string())
+            } else if wsl.path.join(".gemini").join("antigravity-cli").exists() {
+                run_wsl_exec_as_user(
+                    &wsl.distro,
+                    Some(&wsl.username),
+                    &["sh", "-lc", "command -v agy"],
+                    4,
+                )
+                .await
+                .ok()
+                .and_then(|out| {
+                    out.lines()
+                        .map(str::trim)
+                        .find(|l| l.starts_with('/'))
+                        .map(ToString::to_string)
+                })
+            } else {
+                None
+            };
+
+            if let Some(bin_path) = linux_bin {
                 sources.push(DiscoveredSource {
-                    id: format!("antigravity:wsl:{}:{}", wsl.distro, wsl.username),
+                    id: format!("antigravity:agy:wsl:{}:{}", wsl.distro, wsl.username),
                     provider_id: ProviderId::Antigravity,
                     environment: SourceEnvironment::Wsl2,
                     distro: Some(wsl.distro.clone()),
-                    label: format!("WSL2 ({}) · Gemini CLI", wsl.distro),
-                    path_or_endpoint: oauth_path.to_string_lossy().to_string(),
+                    label: format!("WSL2 ({}) · Antigravity CLI (agy)", wsl.distro),
+                    path_or_endpoint: bin_path,
                     account_hint: None,
                     active: false,
                 });
@@ -518,149 +452,35 @@ impl ProviderAdapter for GoogleGeminiAdapter {
 
     async fn fetch_quota(
         &self,
-        ctx: &DiscoveryContext,
+        _ctx: &DiscoveryContext,
         source: &DiscoveredSource,
         all_sources: Vec<DiscoveredSource>,
     ) -> Result<ProviderQuotaSnapshot, ProviderError> {
-        if source.environment == SourceEnvironment::AntigravityRpc {
-            let (ports_part, csrf) = source
-                .path_or_endpoint
-                .split_once('|')
-                .ok_or_else(|| ProviderError::NotConfigured("Antigravity RPC endpoint unavailable".into()))?;
-            let ports_csv = ports_part.strip_prefix("ports:").unwrap_or(ports_part);
-            let ports: Vec<u16> = ports_csv
-                .split(',')
-                .filter_map(|p| p.trim().parse::<u16>().ok())
-                .collect();
+        let raw_output = if source.environment == SourceEnvironment::Wsl2 {
+            let distro = source.distro.as_deref().ok_or_else(|| {
+                ProviderError::NotConfigured("Missing WSL2 distro for Antigravity CLI".to_string())
+            })?;
+            let prefix = format!("antigravity:agy:wsl:{distro}:");
+            let username = source
+                .id
+                .strip_prefix(&prefix)
+                .filter(|u| !u.is_empty());
 
-            let local_client = reqwest::Client::builder()
-                .danger_accept_invalid_certs(true)
-                .timeout(std::time::Duration::from_secs(4))
-                .build()
-                .map_err(|e| ProviderError::Network(e.to_string()))?;
-
-            let req_body = serde_json::json!({
-                "metadata": {
-                    "ideName": "antigravity",
-                    "extensionName": "antigravity",
-                    "locale": "en"
-                }
-            });
-
-            let mut last_err = "Antigravity GetUserStatus did not respond on any listening port".to_string();
-            for port in ports {
-                for scheme in ["https", "http"] {
-                    let url = format!(
-                        "{scheme}://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/GetUserStatus"
-                    );
-                    let Ok(resp) = local_client
-                        .post(&url)
-                        .header("Content-Type", "application/json")
-                        .header("Connect-Protocol-Version", "1")
-                        .header("X-Codeium-Csrf-Token", csrf)
-                        .json(&req_body)
-                        .send()
-                        .await
-                    else {
-                        continue;
-                    };
-
-                    let status = resp.status();
-                    if !status.is_success() {
-                        last_err = format!("Antigravity port {port} returned HTTP {}", status.as_u16());
-                        continue;
-                    }
-                    if let Ok(body) = resp.text().await {
-                        if let Ok(snap) = parse_antigravity_user_status_json(
-                            &body,
-                            source,
-                            all_sources.clone(),
-                            status.as_u16(),
-                        ) {
-                            if !snap.groups.is_empty() {
-                                return Ok(snap);
-                            }
-                        }
-                    }
-                }
-            }
-
-            return Err(ProviderError::Network(last_err));
-        }
-
-        let creds = read_gemini_oauth(Path::new(&source.path_or_endpoint)).ok_or_else(|| {
-            ProviderError::AuthExpired("Unable to read Gemini oauth_creds.json".to_string())
-        })?;
-
-        let load_resp = ctx
-            .http_client
-            .post(CLOUDCODE_LOAD_URL)
-            .bearer_auth(&creds.access_token)
-            .json(&serde_json::json!({
-                "metadata": { "ideType": "GEMINI_CLI" }
-            }))
-            .send()
+            run_wsl_exec_as_user(
+                distro,
+                username,
+                &[&source.path_or_endpoint, "usage", "--json"],
+                AGY_TIMEOUT_SECS,
+            )
             .await
-            .map_err(|e| ProviderError::Network(e.to_string()))?;
-
-        let load_status = load_resp.status();
-        if load_status.as_u16() == 401 || load_status.as_u16() == 403 {
-            return Err(ProviderError::AuthExpired(
-                "Gemini CLI OAuth token expired — run `gemini` to re-authenticate".to_string(),
-            ));
-        }
-
-        let load_info: LoadCodeAssistResponse = load_resp.json().await.unwrap_or(LoadCodeAssistResponse {
-            cloudaicompanion_project: None,
-            current_tier: None,
-        });
-
-        let plan_badge = load_info
-            .current_tier
-            .and_then(|t| t.name.or(t.id))
-            .unwrap_or_else(|| "Antigravity".to_string());
-
-        let quota_body = match load_info.cloudaicompanion_project {
-            Some(project) => serde_json::json!({ "project": project }),
-            None => serde_json::json!({}),
+            .map_err(|e| classify_agy_error(&e))?
+        } else {
+            run_native_agy_usage(&source.path_or_endpoint)
+                .await
+                .map_err(|e| classify_agy_error(&e))?
         };
 
-        let resp = ctx
-            .http_client
-            .post(CLOUDCODE_QUOTA_URL)
-            .bearer_auth(&creds.access_token)
-            .json(&quota_body)
-            .send()
-            .await
-            .map_err(|e| ProviderError::Network(e.to_string()))?;
-
-        let status = resp.status();
-        let retry_after = parse_retry_after(resp.headers());
-
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(ProviderError::AuthExpired(
-                "Gemini CLI OAuth token expired — run `gemini` to re-authenticate".to_string(),
-            ));
-        }
-        if status.as_u16() == 429 {
-            return Err(ProviderError::RateLimited {
-                retry_after_secs: retry_after,
-                message: "Google quota endpoint rate limited (429)".to_string(),
-            });
-        }
-        if !status.is_success() {
-            return Err(ProviderError::Network(format!(
-                "Google retrieveUserQuota returned HTTP {}",
-                status.as_u16()
-            )));
-        }
-
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| ProviderError::Network(e.to_string()))?;
-
-        parse_google_quota_json(&body, plan_badge, source, all_sources, status.as_u16())
+        parse_agy_usage_json(&raw_output, source, all_sources)
     }
 }
 
@@ -668,53 +488,104 @@ impl ProviderAdapter for GoogleGeminiAdapter {
 mod tests {
     use super::*;
 
+    fn sample_source() -> DiscoveredSource {
+        DiscoveredSource {
+            id: "antigravity:agy:wsl:Ubuntu:dev".into(),
+            provider_id: ProviderId::Antigravity,
+            environment: SourceEnvironment::Wsl2,
+            distro: Some("Ubuntu".into()),
+            label: "WSL2 (Ubuntu) · Antigravity CLI (agy)".into(),
+            path_or_endpoint: "/home/dev/.local/bin/agy".into(),
+            account_hint: None,
+            active: true,
+        }
+    }
+
     #[test]
-    fn parses_antigravity_get_user_status_dual_pools() {
+    fn parses_agy_usage_json_dual_pools_and_ignores_epoch_reset() {
         let json = r#"{
-            "userStatus": {
-                "email": "user@example.com",
-                "cascadeModelConfigData": {
-                    "clientModelConfigs": [
+            "conversation_id": "",
+            "status": "SUCCESS",
+            "response": "Gemini Models\tWeekly Limit Remaining\t67%\t2026-12-13T07:50:03Z\n",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
                         {
-                            "label": "Gemini 3 Pro",
-                            "modelOrAlias": { "model": "gemini-3-pro" },
-                            "quotaInfo": {
-                                "remainingFraction": 0.89,
-                                "resetTime": "2026-12-06T18:00:00Z",
-                                "weeklyRemainingFraction": 0.72,
-                                "weeklyResetTime": "2026-12-13T08:00:00Z"
-                            }
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.66895,
+                                    "reset_time": "2026-12-13T07:50:03Z"
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.6837,
+                                    "reset_time": "2026-12-06T17:50:03Z"
+                                }
+                            ]
                         },
                         {
-                            "label": "Claude Sonnet",
-                            "modelOrAlias": { "model": "claude-sonnet" },
-                            "quotaInfo": {
-                                "remainingFraction": 0.0,
-                                "resetTime": "2026-12-06T15:20:00Z",
-                                "weeklyRemainingFraction": 0.50,
-                                "weeklyResetTime": "2026-12-13T08:00:00Z"
-                            }
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {
+                                    "id": "3p-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.5,
+                                    "reset_time": "2026-12-13T10:07:00Z"
+                                },
+                                {
+                                    "id": "3p-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 1,
+                                    "reset_time": "1970-01-01T00:00:00Z"
+                                }
+                            ]
                         }
                     ]
                 }
             }
         }"#;
-        let src = DiscoveredSource {
-            id: "antigravity:local_rpc".into(),
-            provider_id: ProviderId::Antigravity,
-            environment: SourceEnvironment::AntigravityRpc,
-            distro: None,
-            label: "Antigravity Local RPC".into(),
-            path_or_endpoint: "https://127.0.0.1:42100|token".into(),
-            account_hint: None,
-            active: true,
-        };
-        let snap = parse_antigravity_user_status_json(json, &src, vec![src.clone()], 200)
-            .expect("should parse GetUserStatus");
+
+        let src = sample_source();
+        let snap = parse_agy_usage_json(json, &src, vec![src.clone()])
+            .expect("should parse agy usage JSON");
         assert_eq!(snap.groups.len(), 2);
-        assert!((snap.groups[0].weekly_window.as_ref().unwrap().remaining_percent - 72.0).abs() < 0.01);
-        assert!((snap.groups[0].five_hour_window.as_ref().unwrap().remaining_percent - 89.0).abs() < 0.01);
+        assert_eq!(snap.groups[0].title, "Gemini Models");
+        assert!((snap.groups[0].weekly_window.as_ref().unwrap().remaining_percent - 66.895).abs() < 0.01);
+        assert!((snap.groups[0].five_hour_window.as_ref().unwrap().remaining_percent - 68.37).abs() < 0.01);
+        assert!(snap.groups[0].weekly_window.as_ref().unwrap().resets_at.is_some());
+
+        assert_eq!(snap.groups[1].title, "Claude & GPT Models");
         assert!((snap.groups[1].weekly_window.as_ref().unwrap().remaining_percent - 50.0).abs() < 0.01);
-        assert!((snap.groups[1].five_hour_window.as_ref().unwrap().remaining_percent - 0.0).abs() < 0.01);
+        let other_5h = snap.groups[1].five_hour_window.as_ref().unwrap();
+        assert!((other_5h.remaining_percent - 100.0).abs() < 0.01);
+        assert!(other_5h.resets_at.is_none());
+        assert!(other_5h.reset_in_seconds.is_none());
+    }
+
+    #[test]
+    fn extracts_json_from_log_prefixed_stdout() {
+        let noisy = "I1206 Starting cli...\n{\"status\":\"SUCCESS\",\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.82,\"reset_time\":\"2026-12-06T18:00:00Z\"}]}]}}}\n";
+        let src = sample_source();
+        let snap = parse_agy_usage_json(noisy, &src, vec![src.clone()])
+            .expect("should parse log-prefixed JSON");
+        assert_eq!(snap.groups.len(), 1);
+        assert!((snap.groups[0].five_hour_window.as_ref().unwrap().remaining_percent - 82.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn maps_auth_error_status_to_auth_expired() {
+        let err_json = r#"{"status":"ERROR","error":"User is not signed in. Please login first."}"#;
+        let src = sample_source();
+        let err = parse_agy_usage_json(err_json, &src, vec![src.clone()]).unwrap_err();
+        assert!(matches!(err, ProviderError::AuthExpired(_)));
     }
 }

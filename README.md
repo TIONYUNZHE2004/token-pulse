@@ -4,7 +4,7 @@ A local-first, zero-telemetry **Windows 11/10 system tray & desktop dashboard** 
 
 Monitor weekly & 5-hour remaining quotas, refresh countdowns, and subscription renewal/expiry dates across your AI subscriptions in one place:
 
-* **Google AI Pro (Antigravity / Gemini CLI)** — tracks both **Gemini Models** and **Claude & GPT Models** pools
+* **Google AI Pro (Antigravity CLI `agy`)** — tracks both **Gemini Models** and **Claude & GPT Models** pools (Weekly + 5-Hour)
 * **Claude Pro** — shared pool across Claude Code CLI, Claude Desktop, and `claude.ai`
 * **ChatGPT Business Team / Plus / Pro** — OpenAI Codex CLI (`wham/usage` with workspace `ChatGPT-Account-Id`)
 
@@ -26,7 +26,7 @@ TokenPulse uses the same proven local-first mechanisms as `CodexBar`, `AI-Usage-
 
 | Subscription | Primary Live Source | Fallback / Override |
 | :--- | :--- | :--- |
-| **Google AI Pro (Antigravity)** | Live **Antigravity Language Server** local Connect-RPC (`GetUserStatus`) — reads both **Gemini Models** and **Claude & GPT Models** pools directly from the running Antigravity process | Gemini CLI `~/.gemini/oauth_creds.json` (`retrieveUserQuota`) or `TOKENPULSE_GEMINI_CREDENTIALS` |
+| **Google AI Pro (Antigravity)** | Official **Antigravity CLI** (`agy usage --json`) across Windows (`%LOCALAPPDATA%\agy\bin\agy.exe` / `PATH`) & running WSL2 (`~/.local/bin/agy`) — reads both **Gemini Models** and **Claude & GPT Models** pools | `TOKENPULSE_AGY_BIN` custom executable override |
 | **Claude Pro** | Claude Code OAuth (`~/.claude/.credentials.json` on Windows & running WSL2) → `GET api.anthropic.com/api/oauth/usage` (shared pool across Claude Desktop, Web & CLI) | `CLAUDE_CODE_OAUTH_TOKEN`, `TOKENPULSE_CLAUDE_CREDENTIALS`, or `TOKENPULSE_CLAUDE_SESSION_KEY` + `TOKENPULSE_CLAUDE_ORG_ID` |
 | **ChatGPT / Codex** | Codex CLI `~/.codex/auth.json` (Windows & running WSL2) → `GET chatgpt.com/backend-api/wham/usage` with `ChatGPT-Account-Id` | Official **`codex app-server --listen stdio://`** JSON-RPC (`account/rateLimits/read`, keyring-safe!) or `TOKENPULSE_CODEX_AUTH` |
 

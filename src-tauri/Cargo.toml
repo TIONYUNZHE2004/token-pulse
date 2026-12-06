@@ -1,6 +1,6 @@
 [package]
 name = "token-pulse"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local-first Windows 11 system tray & dashboard monitor for Google AI Pro, Claude Pro, and ChatGPT Business Team quotas and renewals."
 authors = ["TokenPulse"]
 edition = "2021"

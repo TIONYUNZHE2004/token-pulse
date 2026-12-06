@@ -74,12 +74,24 @@ async fn list_running_wsl_distros() -> Vec<String> {
 }
 
 /// Executes a command silently inside a running WSL2 distro without flashing a console window.
+#[allow(dead_code)]
 pub async fn run_wsl_exec(distro: &str, args: &[&str], timeout_secs: u64) -> Result<String, String> {
+    run_wsl_exec_as_user(distro, None, args, timeout_secs).await
+}
+
+/// Executes a command silently inside a running WSL2 distro, optionally targeting a specific Linux user.
+pub async fn run_wsl_exec_as_user(
+    distro: &str,
+    username: Option<&str>,
+    args: &[&str],
+    timeout_secs: u64,
+) -> Result<String, String> {
     let mut cmd = Command::new("wsl.exe");
-    cmd.env("WSL_UTF8", "1")
-        .arg("-d")
-        .arg(distro)
-        .arg("--exec")
+    cmd.env("WSL_UTF8", "1").arg("-d").arg(distro);
+    if let Some(user) = username {
+        cmd.arg("-u").arg(user);
+    }
+    cmd.arg("--exec")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -95,10 +107,13 @@ pub async fn run_wsl_exec(distro: &str, args: &[&str], timeout_secs: u64) -> Res
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("wsl.exe exited with {}", output.status)
-        } else {
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return Err(if !stderr.is_empty() {
             stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("wsl.exe exited with {}", output.status)
         });
     }
 
@@ -136,10 +151,13 @@ pub async fn run_local_silent(program: &str, args: &[&str], stdin_payload: Optio
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("{program} exited with {}", output.status)
-        } else {
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return Err(if !stderr.is_empty() {
             stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("{program} exited with {}", output.status)
         });
     }
 

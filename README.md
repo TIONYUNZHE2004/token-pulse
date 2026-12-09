@@ -1,83 +1,194 @@
+<div align="center">
+
+<img src="docs/assets/logo.svg" alt="!TokenPulse Logo" width="84" height="84" />
+
 # !TokenPulse
 
-A local-first, zero-telemetry **Windows 11/10 system tray, desktop HUD & dashboard monitor** built with **Tauri v2 (Rust + React 19 + TypeScript + Tailwind CSS v4)** and inspired by tactile hardware design.
+**Tactile Windows 11/10 Desktop HUD, Floating Telemetry Bar & Tray Monitor for your AI Subscriptions.**  
+*Remaining weekly & 5-hour quotas, refresh countdowns, and renewal alerts — local-first, zero-telemetry, subscription-only.*
 
-Monitor weekly & 5-hour remaining quotas, refresh countdowns, and subscription renewal/expiry dates across your AI subscriptions in one place:
+<p>
+  <a href="https://github.com/TIONYUNZHE2004/token-pulse/releases">
+    <img src="https://img.shields.io/github/v/release/TIONYUNZHE2004/token-pulse?style=for-the-badge&color=FF542E&labelColor=131418" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/TIONYUNZHE2004/token-pulse/actions/workflows/release-windows.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/TIONYUNZHE2004/token-pulse/release-windows.yml?style=for-the-badge&label=Windows%20CI&labelColor=131418" alt="Windows CI" />
+  </a>
+  <img src="https://img.shields.io/badge/Windows_11%2F10_%2B_WSL2-0078D4?style=for-the-badge&logo=windows&logoColor=white&labelColor=131418" alt="Windows + WSL2" />
+  <img src="https://img.shields.io/badge/Tauri_v2-Rust_%2B_React_19-FFA000?style=for-the-badge&logo=tauri&logoColor=white&labelColor=131418" alt="Tauri v2" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-2ED47A?style=for-the-badge&labelColor=131418" alt="MIT License" />
+  </a>
+</p>
 
-* **Google AI Pro (Antigravity CLI `agy`)** — tracks both **Gemini Models** and **Claude & GPT Models** pools (Weekly + 5-Hour)
-* **Claude Pro / Max** — shared pool across Claude Code CLI, Claude Desktop, and `claude.ai`
-* **ChatGPT Business Team / Plus / Pro** — OpenAI Codex CLI (`wham/usage` with workspace `ChatGPT-Account-Id` + `codex app-server` fallback)
+<p>
+  <a href="#-supported-ai-subscriptions">Supported AI Plans</a> •
+  <a href="#-product-views--widget-modes">Product Views</a> •
+  <a href="#-download--install">Download</a> •
+  <a href="#-build-from-source">Build from Source</a> •
+  <a href="#-contributing">Contributing</a>
+</p>
 
-## Highlights
-* **3 Direct-View Desktop Widget Modes:**
-  * **Desktop HUD (Wallpaper Layer):** Half-transparent glass panel pinned behind your normal apps right on your wallpaper, with adjustable glass opacity (30%–100%), position lock, and optional click-through ghost mode.
-  * **Dual-Bar Telemetry Deck:** Always-on-top `436 × 50px` squircle hardware strip showing both **Weekly** and **5-Hour** bars simultaneously across all 3 subscriptions.
-  * **Micro Corner Capsule:** Ultra-slim `34px` corner pill with hover-reveal controls that tucks cleanly above the taskbar clock.
-* **DPI-Aware Tray Popover & Full Dashboard:** Automatically re-scales and rescues windows onto your primary display when plugging or unplugging external monitors.
-* **4 Collectible Tactile Skins:** `SKNx001 Graphite` (obsidian black & dark grey), `SKNx002 Chroma` (ceramic light), `SKNx003 Tokyo Night`, and `SKNx004 Stone`.
-* **Subscription-Only Focus:** Tracks **remaining quota %**, **refresh countdowns**, **12-week Mon–Sun usage cadence calendar**, and **renewal / plan expiry dates** with auto-rollover reminders—zero API billing clutter.
-* **Privacy & Read-Only Discovery (Windows + Running WSL2):**
-  * Zero analytics, zero external telemetry, and zero credential mutation (never rotates third-party OAuth tokens or scrapes browser cookies).
-  * Automatically discovers local CLI tools across native Windows (`%USERPROFILE%`, `%LOCALAPPDATA%`) and *currently running* WSL2 distros (`\\wsl.localhost\<distro>\home\<user>\...`) without cold-booting idle WSL VMs.
-  * One-click **Sanitized Diagnostics** export automatically strips account emails and local OS usernames before sharing in bug reports.
+<br />
+
+<img src="docs/assets/preview-dashboard.png" alt="!TokenPulse Dashboard Overview (SKNx001 Graphite)" width="94%" />
+
+</div>
 
 ---
 
-## Live Quota Sources
+## ✨ Supported AI Subscriptions
 
-| Subscription | Primary Live Source | Fallback / Env Override |
+!TokenPulse discovers your existing CLI sessions automatically across **Windows Native** and **running WSL2 distros** — strictly read-only, with zero API billing clutter and zero browser cookie scraping.
+
+<table>
+  <tr>
+    <td align="center" width="33%" valign="top">
+      <br />
+      <img src="docs/assets/icon-google.svg" alt="Google AI Pro / Antigravity" width="52" height="52" />
+      <br /><br />
+      <strong>Google AI Pro</strong><br />
+      <sub><code>Antigravity CLI (agy)</code></sub>
+      <br /><br />
+      Tracks <strong>both</strong> pools simultaneously:<br />
+      • <strong>Gemini Models</strong> (Weekly + 5-Hour)<br />
+      • <strong>Claude &amp; GPT Models</strong> (Weekly + 5-Hour)<br /><br />
+      <sub>Source: Official <code>agy usage --json</code> (Win11 &amp; WSL2)</sub>
+    </td>
+    <td align="center" width="33%" valign="top">
+      <br />
+      <img src="docs/assets/icon-claude.svg" alt="Claude Pro / Max" width="52" height="52" />
+      <br /><br />
+      <strong>Claude Pro / Max</strong><br />
+      <sub><code>Claude Code · Desktop · Web</code></sub>
+      <br /><br />
+      Shared account quota pool:<br />
+      • <strong>Weekly Limit</strong> + reset countdown<br />
+      • <strong>5-Hour Limit</strong> + pace indicator<br /><br />
+      <sub>Source: <code>~/.claude/.credentials.json</code> (auto-picks freshest)</sub>
+    </td>
+    <td align="center" width="33%" valign="top">
+      <br />
+      <img src="docs/assets/icon-openai.svg" alt="ChatGPT / Codex" width="52" height="52" />
+      <br /><br />
+      <strong>ChatGPT / Codex</strong><br />
+      <sub><code>Business Team · Plus · Pro</code></sub>
+      <br /><br />
+      Workspace-aware rolling limits:<br />
+      • <strong>Weekly Limit</strong> + reset countdown<br />
+      • <strong>5-Hour Limit</strong> + team workspace header<br /><br />
+      <sub>Source: <code>~/.codex/auth.json</code> + <code>codex app-server</code></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🖥️ Product Views & Widget Modes
+
+Stop digging into the Windows `^` overflow tray just to check how much quota you have left. Switch seamlessly between **4 tactile surfaces** from the Dashboard or the System Tray right-click menu:
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Translucent Desktop HUD (Wallpaper Layer)</strong><br />
+      <sub>Stays behind normal windows on your wallpaper · adjustable opacity &amp; position lock</sub><br /><br />
+      <img src="docs/assets/preview-desktop-hud.png" alt="Desktop HUD in Tokyo Night Skin" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <strong>DPI-Aware System Tray Popover</strong><br />
+      <sub>Machined circular gauges · auto-rescales when plugging/unplugging monitors</sub><br /><br />
+      <img src="docs/assets/preview-popover.png" alt="Tray Popover in Chroma Light Skin" width="100%" />
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+
+### Always-on-Top Floating Modes: Dual-Bar Deck & Micro Capsule
+<sub>High-contrast matte hardware bars engineered to stay razor-sharp even directly over dark terminals &amp; bright tmux status bars</sub>
+
+<br />
+
+<img src="docs/floating-pill-redesign-figma.png" alt="Dual-Bar Telemetry Deck, Micro Capsule & 4 Collectible Skins" width="94%" />
+
+</div>
+
+---
+
+## 🎛️ Why !TokenPulse?
+
+* **4 Collectible Tactile Skins:** Swap instantly between **`SKNx001 Graphite`** (obsidian matte black), **`SKNx002 Chroma`** (ceramic light), **`SKNx003 Tokyo Night`**, and **`SKNx004 Stone`** — with optional zero-dependency Web Audio tactile clicks.
+* **Built for Windows 11 + WSL2 Developers:** Reads `%USERPROFILE%`, `%LOCALAPPDATA%`, and *only currently running* WSL2 distributions (`\\wsl.localhost\<distro>\home\<user>\...`) via silent `CREATE_NO_WINDOW` execution — never cold-boots stopped WSL VMs.
+* **Subscription Renewal & Expiry Tracker:** Track renewal dates, fixed expiry dates, billing cycles, and auto-rollover reminders alongside a **30-day SQLite history chart** and **12-week Mon–Sun usage cadence calendar**.
+* **Multi-Monitor DPI Safe:** Automatically recalculates exact physical dimensions on monitor unplug/DPI changes and rescues off-screen windows back to your primary display.
+* **Strictly Private & Read-Only:** Zero analytics, zero external telemetry, never mutates CLI refresh tokens, never scrapes Chromium DPAPI cookies, and auto-redacts account emails + OS usernames in one-click Diagnostics export.
+
+---
+
+## 📦 Download & Install
+
+1. Download the latest standalone **`.msi`** (or **`-setup.exe`**) and `checksums.txt` from [**GitHub Releases**](https://github.com/TIONYUNZHE2004/token-pulse/releases).
+2. Run the installer — newer versions upgrade in-place automatically while keeping your local settings, renewals, and history intact under `%APPDATA%\dev.tokenpulse.desktop\`.
+
+<details>
+<summary><strong>Verify SHA-256 Checksum &amp; Windows SmartScreen Note</strong></summary>
+
+```powershell
+Get-FileHash .\TokenPulse_*_x64_en-US.msi -Algorithm SHA256
+```
+
+Compare the output against `checksums.txt` from the same release.  
+Because community builds are not signed with a paid Authenticode EV certificate, Windows SmartScreen may display *"Unknown publisher"* — click **More info → Run anyway**, or build directly from source below.
+
+</details>
+
+<details>
+<summary><strong>Environment Variable Overrides (Optional)</strong></summary>
+
+| Variable | Provider | Purpose |
 | :--- | :--- | :--- |
-| **Google AI Pro (Antigravity)** | Official **Antigravity CLI** (`agy usage --json`) on Windows (`%LOCALAPPDATA%\agy\bin\agy.exe` / `PATH`) & running WSL2 (`~/.local/bin/agy`) | `TOKENPULSE_AGY_BIN` custom executable path |
-| **Claude Pro / Max** | Claude Code OAuth (`~/.claude/.credentials.json` on Windows & running WSL2) → `GET api.anthropic.com/api/oauth/usage` | `CLAUDE_CODE_OAUTH_TOKEN`, `TOKENPULSE_CLAUDE_CREDENTIALS`, or `TOKENPULSE_CLAUDE_SESSION_KEY` + `TOKENPULSE_CLAUDE_ORG_ID` |
-| **ChatGPT / Codex** | Codex CLI `~/.codex/auth.json` (Windows & running WSL2) → `GET chatgpt.com/backend-api/wham/usage` with `ChatGPT-Account-Id` | Official `codex app-server --listen stdio://` JSON-RPC (`account/rateLimits/read`, keyring-safe) or `TOKENPULSE_CODEX_AUTH` |
+| `TOKENPULSE_AGY_BIN` | Google AI Pro | Custom path to the `agy` executable |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude | Direct OAuth token override |
+| `TOKENPULSE_CLAUDE_CREDENTIALS` | Claude | Custom path to `.credentials.json` |
+| `TOKENPULSE_CLAUDE_SESSION_KEY` + `TOKENPULSE_CLAUDE_ORG_ID` | Claude | Optional web session fallback |
+| `TOKENPULSE_CODEX_AUTH` | ChatGPT / Codex | Custom path to Codex `auth.json` |
+
+</details>
 
 ---
 
-## Download & Install (Windows 11 / 10)
+## 🛠️ Build from Source
 
-1. Open the [**GitHub Releases**](../../releases) page and download the latest standalone `.msi` (or `-setup.exe`) installer alongside `checksums.txt`.
-2. *(Optional)* Verify the SHA-256 checksum in PowerShell:
-   ```powershell
-   Get-FileHash .\TokenPulse_*_x64_en-US.msi -Algorithm SHA256
-   ```
-3. **Note on Windows SmartScreen:** Because community builds are not signed with a paid Windows Authenticode EV certificate, Windows SmartScreen may show *"Unknown publisher"*. Click **More info → Run anyway** (or build from source below).
-4. **Upgrading:** Installing a newer version overwrites the app in-place while preserving all local settings, subscriptions, and SQLite history under `%APPDATA%\dev.tokenpulse.desktop\`.
-
----
-
-## Development & Building from Source
-
-### 1. Preview UI in Browser (Linux, WSL2, macOS, or Windows)
-Browser preview runs in **Demo Mode with sample data** so you can inspect all views (Desktop HUD, Dual-Bar Deck, Micro Capsule, Tray Popover, Dashboard, and all 4 skins) without needing local CLI credentials:
+### 1. Interactive Browser Preview (Linux, WSL2, macOS, or Windows)
+Inspect every surface (**Desktop HUD**, **Dual-Bar Deck**, **Micro Capsule**, **Tray Popover**, **Dashboard**) and all 4 skins immediately with sample data:
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-### 2. Run Typecheck, Unit Tests & Production Frontend Build
+### 2. Run Typecheck, Tests & Production Frontend Build
 ```bash
 pnpm test
 pnpm build
 ```
 
-### 3. Build & Run Native Windows Desktop App (PowerShell)
-Install [Rust](https://rustup.rs/), [Node.js 22+](https://nodejs.org/), `pnpm`, and Visual Studio C++ Build Tools on Windows (use a native NTFS path such as `C:\dev\token-monitor` for fast incremental builds):
+### 3. Run or Package the Native Windows App (PowerShell)
+Requires [Rust](https://rustup.rs/), [Node.js 22+](https://nodejs.org/), `pnpm`, and Visual Studio C++ Build Tools (keep the repo on a native NTFS path like `C:\dev\token-pulse` for fast incremental builds):
 
 ```powershell
 pnpm install
-pnpm tauri dev      # Runs with live Windows tray icon + real local quota sync
-pnpm tauri build    # Generates NSIS (-setup.exe) & MSI installers in src-tauri/target/release/bundle/
+pnpm tauri dev      # Live Windows tray icon, desktop widgets & real local quota sync
+pnpm tauri build    # Outputs .msi & -setup.exe installers in src-tauri/target/release/bundle/
 ```
-
-Push a `v*` tag on GitHub to trigger `.github/workflows/release-windows.yml` on `windows-latest` and publish standalone `.msi`, `-setup.exe`, and `checksums.txt` release assets automatically.
 
 ---
 
-## Architecture & Design Docs
+## 🤝 Contributing & Docs
+
+Contributions, new provider adapters, and skin ideas are welcome! Pull requests against `main` automatically run frontend tests, production build, and `cargo test` on `windows-latest`.
+
 * [Technical Architecture](docs/ARCHITECTURE.md)
 * [UI/UX Design Specification](docs/DESIGN_SPEC.md)
-* [Floating Pill Redesign Board](docs/floating-pill-redesign-figma.png)
-
-## License
-[MIT](LICENSE)
+* [License (MIT)](LICENSE)

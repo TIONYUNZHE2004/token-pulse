@@ -14,13 +14,18 @@ import {
   setPopoverPinned,
   subscribeUsageUpdates,
 } from './lib/tauri';
-import type { AppSettings, AppStatePayload, SkinId, SubscriptionRecord } from './types/models';
+import type { AppSettings, AppStatePayload, SkinId, SubscriptionRecord, WidgetMode } from './types/models';
 import { DashboardView, type DashboardTab } from './views/DashboardView';
 import { PopoverView } from './views/PopoverView';
+import { WidgetView } from './views/WidgetView';
 
-function resolveInitialMode(): 'popover' | 'dashboard' {
+type WindowMode = 'popover' | 'dashboard' | 'widget';
+type PreviewStageMode = 'popover' | 'desktop' | 'pill' | 'dashboard';
+
+function resolveInitialMode(): WindowMode {
   if (typeof window !== 'undefined') {
     if (window.location.hash.includes('dashboard')) return 'dashboard';
+    if (window.location.hash.includes('widget')) return 'widget';
     if (window.location.hash.includes('popover')) return 'popover';
   }
   return 'popover';
@@ -28,7 +33,8 @@ function resolveInitialMode(): 'popover' | 'dashboard' {
 
 export function App() {
   const tauri = isTauriRuntime();
-  const [mode, setMode] = useState<'popover' | 'dashboard'>(resolveInitialMode);
+  const [mode, setMode] = useState<WindowMode>(resolveInitialMode);
+  const [previewStage, setPreviewStage] = useState<PreviewStageMode>('desktop');
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>('overview');
   const [previewTrayOpen, setPreviewTrayOpen] = useState(true);
   const [state, setState] = useState<AppStatePayload | null>(null);
@@ -53,7 +59,7 @@ export function App() {
         try {
           const { getCurrentWindow } = await import('@tauri-apps/api/window');
           const label = getCurrentWindow().label;
-          if (mounted && (label === 'popover' || label === 'dashboard')) {
+          if (mounted && (label === 'popover' || label === 'dashboard' || label === 'widget')) {
             setMode(label);
           }
         } catch {
@@ -67,12 +73,22 @@ export function App() {
         const safeSkin: SkinId = validSkins.includes(initial.settings.skin)
           ? initial.settings.skin
           : 'graphite';
+        const validWidgetModes: WidgetMode[] = ['off', 'desktop', 'pill'];
+        const safeWidgetMode: WidgetMode = validWidgetModes.includes(initial.settings.widgetMode)
+          ? initial.settings.widgetMode
+          : 'desktop';
         const normalized: AppStatePayload = {
           ...initial,
           settings: {
             ...initial.settings,
             skin: safeSkin,
             soundEnabled: Boolean(initial.settings.soundEnabled),
+            widgetMode: safeWidgetMode,
+            widgetOpacity:
+              typeof initial.settings.widgetOpacity === 'number'
+                ? Math.max(30, Math.min(100, initial.settings.widgetOpacity))
+                : 78,
+            widgetLocked: Boolean(initial.settings.widgetLocked),
           },
         };
         setState(normalized);
@@ -186,7 +202,30 @@ export function App() {
       void openDashboardWindow();
     } else {
       setMode('dashboard');
+      setPreviewStage('dashboard');
     }
+  };
+
+  const handleSetWidgetMode = (nextMode: WidgetMode) => {
+    if (!state) return;
+    void handleSaveSettings({
+      ...state.settings,
+      widgetMode: nextMode,
+      widgetLocked: nextMode === 'off' ? false : state.settings.widgetLocked,
+    });
+    if (!tauri && (nextMode === 'desktop' || nextMode === 'pill')) {
+      setPreviewStage(nextMode);
+    }
+  };
+
+  const handleToggleWidgetLock = () => {
+    if (!state) return;
+    const nextLocked = !state.settings.widgetLocked;
+    void handleSaveSettings({ ...state.settings, widgetLocked: nextLocked });
+    showToast(
+      nextLocked ? 'Widget Locked' : 'Widget Unlocked',
+      nextLocked ? 'Unlock from tray right-click menu' : 'Drag anywhere to reposition'
+    );
   };
 
   if (!state) {
@@ -196,8 +235,18 @@ export function App() {
   if (tauri) {
     return (
       <div className="w-full h-full relative">
-        {toast && <ToastCapsule title={toast.title} subtitle={toast.subtitle} />}
-        {mode === 'popover' ? (
+        {toast && mode !== 'widget' && <ToastCapsule title={toast.title} subtitle={toast.subtitle} />}
+        {mode === 'widget' ? (
+          <WidgetView
+            state={state}
+            refreshing={refreshing}
+            nowMs={nowMs}
+            onRefresh={() => void handleRefresh()}
+            onSetWidgetMode={handleSetWidgetMode}
+            onToggleLock={handleToggleWidgetLock}
+            onOpenDashboard={(tab) => handleOpenDashboard(tab ?? 'overview')}
+          />
+        ) : mode === 'popover' ? (
           <PopoverView
             state={state}
             refreshing={refreshing}
@@ -240,12 +289,14 @@ export function App() {
       <div className="absolute top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5">
         <Rocker
           options={[
+            { value: 'desktop', label: 'Desktop HUD' },
+            { value: 'pill', label: 'Floating Pill' },
             { value: 'popover', label: 'Tray Popover' },
             { value: 'dashboard', label: 'Dashboard' },
           ]}
-          value={mode}
+          value={previewStage}
           onChange={(next) => {
-            setMode(next);
+            setPreviewStage(next);
             if (next === 'popover') setPreviewTrayOpen(true);
           }}
         />
@@ -271,7 +322,7 @@ export function App() {
 
       {/* Stage */}
       <div className="flex-1 relative flex items-center justify-center p-6 pt-16 pb-16">
-        {mode === 'dashboard' ? (
+        {previewStage === 'dashboard' ? (
           <div className="w-full max-w-[980px] h-[680px] max-h-[calc(100vh-116px)]">
             <DashboardView
               state={state}
@@ -312,13 +363,43 @@ export function App() {
                   state.settings.skin === 'chroma' ? 'text-zinc-600' : 'text-zinc-300/80'
                 }`}
               >
-                Try swapping skins with the palette keycap, toggle tactile Web Audio clicks, or press
-                Sync to feel the spring physics.
+                Try swapping skins, switching between the translucent Desktop HUD and compact
+                Floating Pill, or opening the full Dashboard.
               </p>
             </div>
 
-            {previewTrayOpen && (
-              <div className="absolute right-4 bottom-2">
+            {previewStage === 'desktop' && (
+              <div className="absolute right-6 top-6 w-[356px] h-[416px]">
+                <WidgetView
+                  state={state}
+                  modeOverride="desktop"
+                  refreshing={refreshing}
+                  nowMs={nowMs}
+                  onRefresh={() => void handleRefresh()}
+                  onSetWidgetMode={handleSetWidgetMode}
+                  onToggleLock={handleToggleWidgetLock}
+                  onOpenDashboard={(tab) => handleOpenDashboard(tab ?? 'overview')}
+                />
+              </div>
+            )}
+
+            {previewStage === 'pill' && (
+              <div className="absolute right-6 bottom-6 w-[316px] h-[54px]">
+                <WidgetView
+                  state={state}
+                  modeOverride="pill"
+                  refreshing={refreshing}
+                  nowMs={nowMs}
+                  onRefresh={() => void handleRefresh()}
+                  onSetWidgetMode={handleSetWidgetMode}
+                  onToggleLock={handleToggleWidgetLock}
+                  onOpenDashboard={(tab) => handleOpenDashboard(tab ?? 'overview')}
+                />
+              </div>
+            )}
+
+            {previewStage === 'popover' && previewTrayOpen && (
+              <div className="absolute right-4 bottom-2 w-[400px] h-[600px] max-h-[calc(100vh-128px)]">
                 <PopoverView
                   state={state}
                   refreshing={refreshing}
@@ -345,8 +426,8 @@ export function App() {
           <button
             type="button"
             onClick={() => {
-              if (mode === 'dashboard') {
-                setMode('popover');
+              if (previewStage !== 'popover') {
+                setPreviewStage('popover');
                 setPreviewTrayOpen(true);
               } else {
                 setPreviewTrayOpen((v) => !v);
@@ -354,7 +435,7 @@ export function App() {
             }}
             title="!TokenPulse — Google AI Pro 56% · Claude 24% · ChatGPT 74%"
             className={`h-8 px-2.5 rounded-[8px] inline-flex items-center gap-2 transition-colors cursor-pointer ${
-              mode === 'popover' && previewTrayOpen
+              previewStage === 'popover' && previewTrayOpen
                 ? 'bg-white/[0.14] text-white'
                 : 'hover:bg-white/[0.08] text-zinc-300'
             }`}

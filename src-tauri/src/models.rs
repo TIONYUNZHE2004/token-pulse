@@ -214,6 +214,20 @@ pub struct HistoryPoint {
     pub weekly_remaining: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetMode {
+    Off,
+    Desktop,
+    Pill,
+}
+
+impl Default for WidgetMode {
+    fn default() -> Self {
+        WidgetMode::Desktop
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -226,11 +240,25 @@ pub struct AppSettings {
     pub skin: String,
     #[serde(default)]
     pub sound_enabled: bool,
+    #[serde(default)]
+    pub widget_mode: WidgetMode,
+    #[serde(default = "default_widget_opacity")]
+    pub widget_opacity: u8,
+    #[serde(default)]
+    pub widget_locked: bool,
+    #[serde(default)]
+    pub widget_x: Option<i32>,
+    #[serde(default)]
+    pub widget_y: Option<i32>,
     pub selected_sources: HashMap<ProviderId, String>,
 }
 
 fn default_skin() -> String {
     "graphite".to_string()
+}
+
+fn default_widget_opacity() -> u8 {
+    78
 }
 
 impl Default for AppSettings {
@@ -243,6 +271,11 @@ impl Default for AppSettings {
             launch_at_login: false,
             skin: default_skin(),
             sound_enabled: false,
+            widget_mode: WidgetMode::Desktop,
+            widget_opacity: default_widget_opacity(),
+            widget_locked: false,
+            widget_x: None,
+            widget_y: None,
             selected_sources: HashMap::new(),
         }
     }

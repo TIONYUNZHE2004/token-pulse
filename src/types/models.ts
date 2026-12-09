@@ -2,6 +2,8 @@ export type ProviderId = 'antigravity' | 'claude' | 'chatgpt';
 
 export type SkinId = 'graphite' | 'chroma' | 'tokyo' | 'stone';
 
+export type WidgetMode = 'off' | 'desktop' | 'pill';
+
 export type ProviderStatus =
   | 'connected'
   | 'stale'
@@ -129,6 +131,11 @@ export interface AppSettings {
   launchAtLogin: boolean;
   skin: SkinId;
   soundEnabled: boolean;
+  widgetMode: WidgetMode;
+  widgetOpacity: number;
+  widgetLocked: boolean;
+  widgetX?: number | null;
+  widgetY?: number | null;
   selectedSources: Partial<Record<ProviderId, string>>;
 }
 

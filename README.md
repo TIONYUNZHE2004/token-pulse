@@ -9,6 +9,7 @@ Monitor weekly & 5-hour remaining quotas, refresh countdowns, and subscription r
 * **ChatGPT Business Team / Plus / Pro** — OpenAI Codex CLI (`wham/usage` with workspace `ChatGPT-Account-Id`)
 
 ## Highlights
+* **Direct-View Desktop Widget & Floating Pill:** Choose between a half-transparent **Desktop HUD** (pinned behind normal apps right on your wallpaper with adjustable glass opacity + click-through lock) or a compact always-on-top **Floating Pill** (`AG · CL · GPT`), plus a DPI-aware tray popover that adapts automatically when unplugging external monitors.
 * **4 Collectible Tactile Skins:** `SKNx001 Graphite` (obsidian black & dark grey), `SKNx002 Chroma` (ceramic light), `SKNx003 Tokyo Night`, and `SKNx004 Stone`.
 * **Physical Hardware Controls:** Extruded keycaps, machined circular quota dials with 3D spatial tilt, warm-amber pill switches, frosted toast capsules, and optional zero-dependency Web Audio tactile clicks.
 * **Subscription-Only Focus:** Tracks **remaining quota %**, **refresh countdowns**, **12-week Mon–Sun usage cadence calendar**, and **renewal / plan expiry dates** with auto-rollover reminders—zero API billing clutter.

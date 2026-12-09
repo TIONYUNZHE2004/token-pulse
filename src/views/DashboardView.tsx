@@ -865,6 +865,101 @@ export function DashboardView({
                 </div>
               </div>
 
+              {/* Desktop Widget & Floating Pill HUD */}
+              <div className="nb-module rounded-[20px] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="nb-label">Desktop Widget &amp; Floating HUD</div>
+                    <div className="text-[12px] nb-ink-muted mt-0.5">
+                      Keep live quotas visible directly on your desktop without clicking the system tray.
+                    </div>
+                  </div>
+                  <Keycap
+                    wide
+                    title="Reset widget position"
+                    onClick={() =>
+                      void onSaveSettings({
+                        ...state.settings,
+                        widgetX: null,
+                        widgetY: null,
+                        widgetLocked: false,
+                      })
+                    }
+                  >
+                    Reset Position
+                  </Keycap>
+                </div>
+
+                <div className="grid grid-cols-1 @[560px]:grid-cols-2 gap-6 items-start">
+                  <div className="space-y-3">
+                    <div className="nb-label">Display Mode</div>
+                    <Rocker
+                      options={[
+                        { value: 'off', label: 'Off' },
+                        { value: 'desktop', label: 'Desktop HUD' },
+                        { value: 'pill', label: 'Floating Pill' },
+                      ]}
+                      value={state.settings.widgetMode ?? 'desktop'}
+                      onChange={(v) =>
+                        void onSaveSettings({
+                          ...state.settings,
+                          widgetMode: v as 'off' | 'desktop' | 'pill',
+                          widgetLocked: v === 'off' ? false : state.settings.widgetLocked,
+                        })
+                      }
+                    />
+                    <div className="text-[11.5px] nb-ink-subtle leading-snug">
+                      {state.settings.widgetMode === 'pill'
+                        ? 'Floating Pill stays compactly on top in your screen corner.'
+                        : state.settings.widgetMode === 'desktop'
+                          ? 'Desktop HUD stays behind your normal apps right on your wallpaper.'
+                          : 'Widget is hidden; use the system tray icon or switch mode anytime.'}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3.5">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="nb-label">Glass Opacity</span>
+                        <span className="font-mono text-[11.5px] font-bold nb-ink tabular-nums">
+                          {state.settings.widgetOpacity ?? 78}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={30}
+                        max={100}
+                        step={2}
+                        value={state.settings.widgetOpacity ?? 78}
+                        onChange={(e) =>
+                          void onSaveSettings({
+                            ...state.settings,
+                            widgetOpacity: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[var(--nb-accent)] cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-[13px] font-semibold nb-ink">
+                      <div>
+                        <div>Lock position (click-through)</div>
+                        <div className="text-[11px] font-normal nb-ink-subtle">
+                          Unlock anytime here or from the tray right-click menu.
+                        </div>
+                      </div>
+                      <TactileSwitch
+                        checked={Boolean(state.settings.widgetLocked)}
+                        onChange={(v) =>
+                          void onSaveSettings({ ...state.settings, widgetLocked: v })
+                        }
+                        label="Lock widget position"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* Tactile Controls & Alerts */}
               <div className="nb-module rounded-[20px] p-5 grid grid-cols-1 @[560px]:grid-cols-2 gap-6">
                 <div className="space-y-3">

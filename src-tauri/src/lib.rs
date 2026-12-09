@@ -5,24 +5,95 @@ mod storage;
 mod wsl;
 
 use crate::models::{
-    AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, SubscriptionRecord,
+    AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, SubscriptionRecord, WidgetMode,
 };
-use crate::poller::{format_tray_tooltip, poll_all_providers, spawn_background_poller, AppRuntimeState};
+use crate::poller::{
+    format_tray_tooltip, poll_all_providers, spawn_background_poller, AppRuntimeState,
+};
 use crate::storage::{advance_date_by_cycle, LocalStorage};
 use chrono::{Local, NaiveDate, Utc};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Rect, State, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Rect, State, WindowEvent,
+};
 use tokio::sync::{watch, RwLock};
 
 #[cfg(target_os = "windows")]
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 
+const POPOVER_LOGICAL_WIDTH: f64 = 400.0;
+const POPOVER_LOGICAL_HEIGHT: f64 = 620.0;
+const WIDGET_DESKTOP_LOGICAL_WIDTH: f64 = 356.0;
+const WIDGET_DESKTOP_LOGICAL_HEIGHT: f64 = 416.0;
+const WIDGET_PILL_LOGICAL_WIDTH: f64 = 316.0;
+const WIDGET_PILL_LOGICAL_HEIGHT: f64 = 54.0;
+
+struct MonitorLayout {
+    win_w: u32,
+    win_h: u32,
+    wa_left: i32,
+    wa_top: i32,
+    wa_right: i32,
+    wa_bottom: i32,
+    margin: i32,
+}
+
+fn compute_monitor_layout(monitor: &Monitor, logical_w: f64, logical_h: f64) -> MonitorLayout {
+    let scale = monitor.scale_factor().max(0.5);
+    let margin = (12.0 * scale).round() as i32;
+    let work = monitor.work_area();
+    let wa_left = work.position.x;
+    let wa_top = work.position.y;
+    let wa_w = work.size.width as i32;
+    let wa_h = work.size.height as i32;
+    let max_w = (wa_w - margin * 2).max(240);
+    let max_h = (wa_h - margin * 2).max(48);
+    let win_w = ((logical_w * scale).round() as i32).min(max_w).max(1) as u32;
+    let win_h = ((logical_h * scale).round() as i32).min(max_h).max(1) as u32;
+    MonitorLayout {
+        win_w,
+        win_h,
+        wa_left,
+        wa_top,
+        wa_right: wa_left + wa_w,
+        wa_bottom: wa_top + wa_h,
+        margin,
+    }
+}
+
+fn monitor_contains_point(m: &Monitor, x: i32, y: i32) -> bool {
+    let p = m.position();
+    let s = m.size();
+    x >= p.x && x <= p.x + s.width as i32 && y >= p.y && y <= p.y + s.height as i32
+}
+
 fn show_dashboard_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("dashboard") {
+        // Rescue dashboard onto primary monitor if its previous external monitor was unplugged
+        let monitors = app.available_monitors().unwrap_or_default();
+        if let Ok(pos) = win.outer_position() {
+            let on_any = monitors
+                .iter()
+                .any(|m| monitor_contains_point(m, pos.x + 40, pos.y + 40));
+            if !on_any {
+                if let Ok(Some(primary)) = app.primary_monitor() {
+                    let layout = compute_monitor_layout(&primary, 980.0, 680.0);
+                    let x = layout.wa_left
+                        + ((layout.wa_right - layout.wa_left - layout.win_w as i32) / 2)
+                            .max(layout.margin);
+                    let y = layout.wa_top
+                        + ((layout.wa_bottom - layout.wa_top - layout.win_h as i32) / 2)
+                            .max(layout.margin);
+                    let _ = win.set_position(PhysicalPosition::new(x, y));
+                    let _ = win.set_size(PhysicalSize::new(layout.win_w, layout.win_h));
+                }
+            }
+        }
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
@@ -33,11 +104,6 @@ fn position_popover_near_tray(app: &AppHandle, tray_rect: Rect) {
     let Some(popover) = app.get_webview_window("popover") else {
         return;
     };
-    let Ok(win_size) = popover.outer_size() else {
-        return;
-    };
-    let win_w = win_size.width as i32;
-    let win_h = win_size.height as i32;
 
     let monitors = app.available_monitors().unwrap_or_default();
     let click_pos = tray_rect.position.to_physical::<i32>(1.0);
@@ -47,41 +113,170 @@ fn position_popover_near_tray(app: &AppHandle, tray_rect: Rect) {
 
     let active_monitor = monitors
         .into_iter()
-        .find(|m| {
-            let p = m.position();
-            let s = m.size();
-            icon_center_x >= p.x
-                && icon_center_x <= p.x + s.width as i32
-                && icon_center_y >= p.y
-                && icon_center_y <= p.y + s.height as i32
-        })
+        .find(|m| monitor_contains_point(m, icon_center_x, icon_center_y))
         .or_else(|| app.primary_monitor().ok().flatten());
 
     if let Some(monitor) = active_monitor {
-        let scale = monitor.scale_factor();
-        let margin = (12.0 * scale).round() as i32;
-        let work = monitor.work_area();
-        let wa_left = work.position.x;
-        let wa_top = work.position.y;
-        let wa_right = wa_left + work.size.width as i32;
-        let wa_bottom = wa_top + work.size.height as i32;
+        let layout =
+            compute_monitor_layout(&monitor, POPOVER_LOGICAL_WIDTH, POPOVER_LOGICAL_HEIGHT);
+        let win_w = layout.win_w as i32;
+        let win_h = layout.win_h as i32;
 
-        let desired_x = if icon_center_x > wa_left && icon_center_x < wa_right {
+        let desired_x = if icon_center_x > layout.wa_left && icon_center_x < layout.wa_right {
             icon_center_x - win_w / 2
         } else {
-            wa_right - win_w - margin
+            layout.wa_right - win_w - layout.margin
         };
-        let x = desired_x.clamp(wa_left + margin, (wa_right - win_w - margin).max(wa_left + margin));
+        let x = desired_x.clamp(
+            layout.wa_left + layout.margin,
+            (layout.wa_right - win_w - layout.margin).max(layout.wa_left + layout.margin),
+        );
 
-        // Anchor above bottom taskbar, or below top taskbar
-        let y = if icon_center_y < wa_top + work.size.height as i32 / 2 {
-            wa_top + margin
+        let y = if icon_center_y < layout.wa_top + (layout.wa_bottom - layout.wa_top) / 2 {
+            layout.wa_top + layout.margin
         } else {
-            (wa_bottom - win_h - margin).max(wa_top + margin)
+            (layout.wa_bottom - win_h - layout.margin).max(layout.wa_top + layout.margin)
         };
 
+        // Move to target monitor first so Windows applies the target monitor's DPI context,
+        // then enforce exact physical size for that DPI, then re-lock position.
+        let _ = popover.set_position(PhysicalPosition::new(x, y));
+        let _ = popover.set_size(PhysicalSize::new(layout.win_w, layout.win_h));
         let _ = popover.set_position(PhysicalPosition::new(x, y));
     }
+}
+
+fn clamp_popover_for_current_monitor(popover: &tauri::WebviewWindow) {
+    let Ok(Some(monitor)) = popover.current_monitor() else {
+        return;
+    };
+    let layout = compute_monitor_layout(&monitor, POPOVER_LOGICAL_WIDTH, POPOVER_LOGICAL_HEIGHT);
+    let win_w = layout.win_w as i32;
+    let win_h = layout.win_h as i32;
+    let _ = popover.set_size(PhysicalSize::new(layout.win_w, layout.win_h));
+    if let Ok(pos) = popover.outer_position() {
+        let x = pos.x.clamp(
+            layout.wa_left + layout.margin,
+            (layout.wa_right - win_w - layout.margin).max(layout.wa_left + layout.margin),
+        );
+        let y = pos.y.clamp(
+            layout.wa_top + layout.margin,
+            (layout.wa_bottom - win_h - layout.margin).max(layout.wa_top + layout.margin),
+        );
+        let _ = popover.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
+    let Some(widget) = app.get_webview_window("widget") else {
+        return;
+    };
+    let state = app.state::<Arc<AppRuntimeState>>();
+    state.applying_widget.store(true, Ordering::SeqCst);
+
+    if settings.widget_mode == WidgetMode::Off {
+        let _ = widget.set_ignore_cursor_events(false);
+        let _ = widget.hide();
+        state.applying_widget.store(false, Ordering::SeqCst);
+        return;
+    }
+
+    let (logical_w, logical_h) = match settings.widget_mode {
+        WidgetMode::Desktop => (WIDGET_DESKTOP_LOGICAL_WIDTH, WIDGET_DESKTOP_LOGICAL_HEIGHT),
+        WidgetMode::Pill => (WIDGET_PILL_LOGICAL_WIDTH, WIDGET_PILL_LOGICAL_HEIGHT),
+        WidgetMode::Off => unreachable!(),
+    };
+
+    let monitors = app.available_monitors().unwrap_or_default();
+    let saved_pos = settings.widget_x.zip(settings.widget_y);
+    let saved_monitor = saved_pos.and_then(|(sx, sy)| {
+        monitors
+            .iter()
+            .find(|m| monitor_contains_point(m, sx + 20, sy + 20))
+            .cloned()
+    });
+    let has_valid_saved = saved_monitor.is_some();
+
+    let target_monitor = saved_monitor.or_else(|| app.primary_monitor().ok().flatten());
+
+    if let Some(monitor) = target_monitor {
+        let layout = compute_monitor_layout(&monitor, logical_w, logical_h);
+        let win_w = layout.win_w as i32;
+        let win_h = layout.win_h as i32;
+
+        let (x, y) = if let (true, Some((sx, sy))) = (has_valid_saved, saved_pos) {
+            (
+                sx.clamp(
+                    layout.wa_left + layout.margin,
+                    (layout.wa_right - win_w - layout.margin).max(layout.wa_left + layout.margin),
+                ),
+                sy.clamp(
+                    layout.wa_top + layout.margin,
+                    (layout.wa_bottom - win_h - layout.margin).max(layout.wa_top + layout.margin),
+                ),
+            )
+        } else {
+            match settings.widget_mode {
+                WidgetMode::Desktop => (
+                    (layout.wa_right - win_w - layout.margin).max(layout.wa_left + layout.margin),
+                    layout.wa_top + layout.margin,
+                ),
+                WidgetMode::Pill => (
+                    (layout.wa_right - win_w - layout.margin).max(layout.wa_left + layout.margin),
+                    (layout.wa_bottom - win_h - layout.margin).max(layout.wa_top + layout.margin),
+                ),
+                WidgetMode::Off => (layout.wa_left + layout.margin, layout.wa_top + layout.margin),
+            }
+        };
+
+        let _ = widget.set_position(PhysicalPosition::new(x, y));
+        let _ = widget.set_size(PhysicalSize::new(layout.win_w, layout.win_h));
+        let _ = widget.set_position(PhysicalPosition::new(x, y));
+    }
+
+    match settings.widget_mode {
+        WidgetMode::Desktop => {
+            let _ = widget.set_always_on_top(false);
+            let _ = widget.set_always_on_bottom(true);
+        }
+        WidgetMode::Pill => {
+            let _ = widget.set_always_on_bottom(false);
+            let _ = widget.set_always_on_top(true);
+        }
+        WidgetMode::Off => {}
+    }
+
+    let _ = widget.set_ignore_cursor_events(settings.widget_locked);
+    let _ = widget.show();
+
+    // Re-assert bottom Z-order after show() so Desktop HUD stays behind normal apps
+    if settings.widget_mode == WidgetMode::Desktop {
+        let _ = widget.set_always_on_bottom(true);
+    }
+
+    state.applying_widget.store(false, Ordering::SeqCst);
+}
+
+fn update_widget_settings_from_tray(
+    app: &AppHandle,
+    mutate: impl FnOnce(&mut AppSettings) + Send + 'static,
+) {
+    let app_handle = app.clone();
+    let state = app.state::<Arc<AppRuntimeState>>().inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let mut settings = state.settings.write().await;
+        mutate(&mut settings);
+        let updated = settings.clone();
+        drop(settings);
+
+        let _ = state.storage.save_settings(&updated);
+        apply_widget_settings(&app_handle, &updated);
+
+        let providers = state.snapshot_ordered().await;
+        let subs = state.subscriptions.read().await.clone();
+        let payload = state.build_payload(providers, subs, updated);
+        let _ = app_handle.emit("usage:updated", &payload);
+    });
 }
 
 fn toggle_popover(app: &AppHandle, rect: Rect) {
@@ -203,10 +398,26 @@ async fn mark_subscription_renewed(
 async fn save_settings(
     app: AppHandle,
     state: State<'_, Arc<AppRuntimeState>>,
-    settings: AppSettings,
+    mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
+    settings.widget_opacity = settings.widget_opacity.clamp(30, 100);
+    let prev = state.settings.read().await.clone();
     state.storage.save_settings(&settings)?;
     *state.settings.write().await = settings.clone();
+
+    let needs_window_update = prev.widget_mode != settings.widget_mode
+        || prev.widget_locked != settings.widget_locked
+        || prev.widget_x != settings.widget_x
+        || prev.widget_y != settings.widget_y
+        || (settings.widget_mode != WidgetMode::Off
+            && app
+                .get_webview_window("widget")
+                .map(|w| !w.is_visible().unwrap_or(false))
+                .unwrap_or(false));
+
+    if needs_window_update {
+        apply_widget_settings(&app, &settings);
+    }
 
     let providers = state.snapshot_ordered().await;
     let subs = state.subscriptions.read().await.clone();
@@ -281,6 +492,7 @@ pub fn run() {
             }
             let subs = storage.load_subscriptions();
             let settings = storage.load_settings();
+            let initial_settings = settings.clone();
             let (refresh_tx, _) = watch::channel(0u64);
 
             let http_client = reqwest::Client::builder()
@@ -320,23 +532,81 @@ pub fn run() {
                 backoffs: Mutex::new(HashMap::new()),
                 popover_pinned: Mutex::new(false),
                 last_popover_hidden: Mutex::new(None),
+                applying_widget: AtomicBool::new(false),
+                widget_drag_gen: AtomicU64::new(0),
                 backdrop_mode,
                 refresh_tx,
                 http_client,
             });
             app.manage(runtime_state.clone());
 
-            // Wire popover hide-on-blur (respecting Pin toggle + 250ms tray click guard)
+            // Wire popover hide-on-blur + live DPI re-clamping on monitor change
             if let Some(popover) = app.get_webview_window("popover") {
                 let state_for_blur = runtime_state.clone();
                 let pop_clone = popover.clone();
-                popover.on_window_event(move |event| {
-                    if let WindowEvent::Focused(false) = event {
+                popover.on_window_event(move |event| match event {
+                    WindowEvent::Focused(false) => {
                         if !*state_for_blur.popover_pinned.lock().unwrap() {
-                            *state_for_blur.last_popover_hidden.lock().unwrap() = Some(Instant::now());
+                            *state_for_blur.last_popover_hidden.lock().unwrap() =
+                                Some(Instant::now());
                             let _ = pop_clone.hide();
                         }
                     }
+                    WindowEvent::ScaleFactorChanged { .. } => {
+                        clamp_popover_for_current_monitor(&pop_clone);
+                    }
+                    _ => {}
+                });
+            }
+
+            // Wire desktop widget drag persistence + monitor-unplug DPI rescue
+            if let Some(widget) = app.get_webview_window("widget") {
+                let state_for_widget = runtime_state.clone();
+                let app_for_widget = app.handle().clone();
+                let widget_clone = widget.clone();
+                widget.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = widget_clone.hide();
+                    }
+                    WindowEvent::Moved(pos) => {
+                        if state_for_widget.applying_widget.load(Ordering::SeqCst)
+                            || !widget_clone.is_visible().unwrap_or(false)
+                        {
+                            return;
+                        }
+                        let gen = state_for_widget
+                            .widget_drag_gen
+                            .fetch_add(1, Ordering::SeqCst)
+                            + 1;
+                        let st = state_for_widget.clone();
+                        let x = pos.x;
+                        let y = pos.y;
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(450)).await;
+                            if st.widget_drag_gen.load(Ordering::SeqCst) != gen {
+                                return;
+                            }
+                            let mut guard = st.settings.write().await;
+                            if guard.widget_x == Some(x) && guard.widget_y == Some(y) {
+                                return;
+                            }
+                            guard.widget_x = Some(x);
+                            guard.widget_y = Some(y);
+                            let cloned = guard.clone();
+                            drop(guard);
+                            let _ = st.storage.save_settings(&cloned);
+                        });
+                    }
+                    WindowEvent::ScaleFactorChanged { .. } => {
+                        let st = state_for_widget.clone();
+                        let handle = app_for_widget.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let cfg = st.settings.read().await.clone();
+                            apply_widget_settings(&handle, &cfg);
+                        });
+                    }
+                    _ => {}
                 });
             }
 
@@ -351,12 +621,38 @@ pub fn run() {
                 });
             }
 
+            // Apply initial desktop widget / floating pill state
+            apply_widget_settings(app.handle(), &initial_settings);
+
             // Build native Windows system tray icon & context menu
             let open_dash = MenuItemBuilder::with_id("open_dashboard", "Open Dashboard").build(app)?;
-            let refresh_now = MenuItemBuilder::with_id("refresh_now", "Refresh Quotas").build(app)?;
+            let widget_desktop =
+                MenuItemBuilder::with_id("widget_desktop", "Widget: Desktop HUD (Wallpaper)")
+                    .build(app)?;
+            let widget_pill =
+                MenuItemBuilder::with_id("widget_pill", "Widget: Floating Pill (Top)").build(app)?;
+            let widget_off =
+                MenuItemBuilder::with_id("widget_off", "Hide Desktop Widget").build(app)?;
+            let widget_lock = MenuItemBuilder::with_id(
+                "widget_toggle_lock",
+                "Toggle Widget Click-Through Lock",
+            )
+            .build(app)?;
+            let widget_reset =
+                MenuItemBuilder::with_id("widget_reset_pos", "Reset Widget Position").build(app)?;
+            let refresh_now =
+                MenuItemBuilder::with_id("refresh_now", "Refresh Quotas").build(app)?;
             let quit = MenuItemBuilder::with_id("quit", "Quit TokenPulse").build(app)?;
             let menu = MenuBuilder::new(app)
                 .items(&[&open_dash, &refresh_now])
+                .separator()
+                .items(&[
+                    &widget_desktop,
+                    &widget_pill,
+                    &widget_off,
+                    &widget_lock,
+                    &widget_reset,
+                ])
                 .separator()
                 .item(&quit)
                 .build()?;
@@ -367,6 +663,24 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open_dashboard" => show_dashboard_window(app),
+                    "widget_desktop" => update_widget_settings_from_tray(app, |s| {
+                        s.widget_mode = WidgetMode::Desktop;
+                    }),
+                    "widget_pill" => update_widget_settings_from_tray(app, |s| {
+                        s.widget_mode = WidgetMode::Pill;
+                    }),
+                    "widget_off" => update_widget_settings_from_tray(app, |s| {
+                        s.widget_mode = WidgetMode::Off;
+                        s.widget_locked = false;
+                    }),
+                    "widget_toggle_lock" => update_widget_settings_from_tray(app, |s| {
+                        s.widget_locked = !s.widget_locked;
+                    }),
+                    "widget_reset_pos" => update_widget_settings_from_tray(app, |s| {
+                        s.widget_x = None;
+                        s.widget_y = None;
+                        s.widget_locked = false;
+                    }),
                     "refresh_now" => {
                         let st = app.state::<Arc<AppRuntimeState>>();
                         let next = *st.refresh_tx.borrow() + 1;

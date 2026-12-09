@@ -19,6 +19,9 @@
   --nb-surface: #131418;
   --nb-surface-hi: #1b1d23;
   --nb-well: #23252d;
+  --nb-chassis-rgb: 8, 8, 10;
+  --nb-surface-rgb: 21, 22, 28;
+  --nb-well-rgb: 35, 37, 45;
   --nb-lip: #000000;
   --nb-keycap-lip: #020203;
 
@@ -56,6 +59,9 @@
   --nb-well: #e6e6eb;
   --nb-surface: #ffffff;
   --nb-surface-hi: #ffffff;
+  --nb-chassis-rgb: 245, 245, 247;
+  --nb-surface-rgb: 255, 255, 255;
+  --nb-well-rgb: 230, 230, 235;
   --nb-lip: #d2d2da;
   --nb-keycap-lip: #c9c9d2;
 
@@ -95,6 +101,9 @@
   --nb-surface: #24283b;
   --nb-surface-hi: #2b3048;
   --nb-well: #16161e;
+  --nb-chassis-rgb: 26, 27, 38;
+  --nb-surface-rgb: 36, 40, 59;
+  --nb-well-rgb: 22, 22, 30;
   --nb-lip: #0f1017;
   --nb-keycap-lip: #10121b;
 
@@ -133,6 +142,9 @@
   --nb-well: #c5bfb3;
   --nb-surface: #ece8df;
   --nb-surface-hi: #f5f2eb;
+  --nb-chassis-rgb: 216, 211, 201;
+  --nb-surface-rgb: 236, 232, 223;
+  --nb-well-rgb: 197, 191, 179;
   --nb-lip: #aca598;
   --nb-keycap-lip: #a39c8f;
 
@@ -306,6 +318,38 @@ body,
 .nb-preview-wallpaper {
   background: var(--nb-wallpaper);
   transition: background 320ms ease;
+}
+
+.nb-widget-glass {
+  background: rgba(var(--nb-chassis-rgb), var(--nb-widget-alpha, 0.78));
+  border: 1px solid var(--nb-stroke-outer);
+  box-shadow: inset 0 1px 0 var(--nb-highlight-top);
+  transition: background 200ms ease, border-color 200ms ease;
+}
+
+.nb-widget-card {
+  background: rgba(var(--nb-surface-rgb), calc(var(--nb-widget-alpha, 0.78) * 0.92));
+  border: 1px solid var(--nb-stroke-module);
+  box-shadow: inset 0 1px 0 var(--nb-highlight-top);
+}
+
+.nb-widget-well {
+  background: rgba(var(--nb-well-rgb), calc(var(--nb-widget-alpha, 0.78) * 0.85));
+  border: 1px solid var(--nb-stroke-divider);
+}
+
+@keyframes nb-led-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.65;
+  }
+}
+.nb-led-pulse {
+  animation: nb-led-pulse 1.8s ease-in-out infinite;
 }
 
 @keyframes nb-toast-drop {

@@ -78,9 +78,9 @@ export function PopoverView({
   const soundOn = state.settings.soundEnabled;
 
   return (
-    <div className="w-[400px] max-h-[680px] rounded-[22px] nb-chassis nb-grain flex flex-col overflow-hidden select-none">
+    <div className="w-full h-full rounded-[22px] nb-chassis nb-grain flex flex-col overflow-hidden select-none">
       {/* Header: wordmark + physical keycap cluster */}
-      <header className="h-14 px-4 flex items-center justify-between shrink-0">
+      <header className="h-14 px-3.5 flex items-center justify-between gap-2 shrink-0 min-w-0">
         <div className="flex items-center gap-2">
           <Wordmark size={20} />
           {state.isSampleData && (
@@ -114,7 +114,7 @@ export function PopoverView({
       </header>
 
       {/* Provider cartridges */}
-      <div className="px-3 pb-3 space-y-2.5 overflow-y-auto">
+      <div className="flex-1 min-h-0 px-3 pb-3 space-y-2.5 overflow-y-auto">
         {state.providers.map((provider, idx) => {
           const subState = subsByProvider.get(provider.providerId);
           const multi = provider.groups.length > 1;

@@ -10,6 +10,7 @@ use crate::storage::LocalStorage;
 use crate::wsl::discover_running_wsl_homes;
 use chrono::Utc;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -29,6 +30,8 @@ pub struct AppRuntimeState {
     pub backoffs: Mutex<HashMap<ProviderId, BackoffState>>,
     pub popover_pinned: Mutex<bool>,
     pub last_popover_hidden: Mutex<Option<Instant>>,
+    pub applying_widget: AtomicBool,
+    pub widget_drag_gen: AtomicU64,
     pub backdrop_mode: String,
     pub refresh_tx: watch::Sender<u64>,
     pub http_client: reqwest::Client,

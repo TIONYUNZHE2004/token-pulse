@@ -95,7 +95,7 @@ fn format_plan_badge(plan_type: Option<&str>) -> String {
         Some("pro") => "Pro".to_string(),
         Some("plus") => "Plus".to_string(),
         Some("free") => "Free".to_string(),
-        _ => "Business Team".to_string(),
+        _ => "Codex".to_string(),
     }
 }
 

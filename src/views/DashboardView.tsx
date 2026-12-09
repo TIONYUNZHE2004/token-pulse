@@ -728,7 +728,7 @@ export function DashboardView({
                 <Rocker
                   options={[
                     { value: 'all', label: 'All' },
-                    { value: 'antigravity', label: 'Google AI Pro' },
+                    { value: 'antigravity', label: 'Google AI' },
                     { value: 'claude', label: 'Claude' },
                     { value: 'chatgpt', label: 'ChatGPT' },
                   ]}
@@ -745,7 +745,7 @@ export function DashboardView({
                     {(historyFilter === 'all' || historyFilter === 'antigravity') && (
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-full bg-[#4D8BFF]" />
-                        Google AI Pro
+                        Google AI
                       </span>
                     )}
                     {(historyFilter === 'all' || historyFilter === 'claude') && (
@@ -794,7 +794,7 @@ export function DashboardView({
                         }}
                       />
                       {(historyFilter === 'all' || historyFilter === 'antigravity') && (
-                        <Area type="monotone" dataKey="antigravity" name="Google AI Pro" stroke="#4D8BFF" strokeWidth={2.8} fill="url(#nbAg)" isAnimationActive={false} />
+                        <Area type="monotone" dataKey="antigravity" name="Google AI" stroke="#4D8BFF" strokeWidth={2.8} fill="url(#nbAg)" isAnimationActive={false} />
                       )}
                       {(historyFilter === 'all' || historyFilter === 'claude') && (
                         <Area type="monotone" dataKey="claude" name="Claude" stroke="#D97757" strokeWidth={2.8} fill="url(#nbCl)" isAnimationActive={false} />

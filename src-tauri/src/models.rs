@@ -21,7 +21,7 @@ impl ProviderId {
 
     pub fn display_name(&self) -> &'static str {
         match self {
-            ProviderId::Antigravity => "Google AI Pro",
+            ProviderId::Antigravity => "Google AI",
             ProviderId::Claude => "Claude",
             ProviderId::Chatgpt => "ChatGPT",
         }
@@ -30,8 +30,8 @@ impl ProviderId {
     pub fn default_plan_badge(&self) -> &'static str {
         match self {
             ProviderId::Antigravity => "Antigravity",
-            ProviderId::Claude => "Pro",
-            ProviderId::Chatgpt => "Business Team",
+            ProviderId::Claude => "Subscription",
+            ProviderId::Chatgpt => "Codex",
         }
     }
 }

@@ -52,7 +52,8 @@ fn format_plan_badge(sub_type: Option<&str>) -> String {
         Some("max") => "Max".to_string(),
         Some("team") => "Team".to_string(),
         Some("enterprise") => "Enterprise".to_string(),
-        _ => "Pro".to_string(),
+        Some("pro") => "Pro".to_string(),
+        _ => "Subscription".to_string(),
     }
 }
 

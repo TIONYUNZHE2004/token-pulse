@@ -1,7 +1,7 @@
 [package]
 name = "token-pulse"
 version = "0.2.2"
-description = "Local-first Windows 11/10 system tray, desktop HUD, and dashboard monitor for Google AI Pro (Antigravity), Claude, and ChatGPT/Codex subscriptions."
+description = "Local-first Windows 11/10 system tray, desktop HUD, and dashboard monitor for Google AI (Antigravity), Claude, and ChatGPT/Codex subscriptions."
 authors = ["TokenPulse Contributors"]
 license = "MIT"
 edition = "2021"

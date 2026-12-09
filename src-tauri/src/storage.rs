@@ -188,8 +188,8 @@ pub fn default_subscriptions() -> Vec<SubscriptionRecord> {
         SubscriptionRecord {
             id: "sub-antigravity-pro".into(),
             provider_id: ProviderId::Antigravity,
-            plan_name: "Google AI Pro".into(),
-            account_label: Some("Antigravity + Gemini".into()),
+            plan_name: "Google AI".into(),
+            account_label: Some("Antigravity (Plus / Pro / Ultra)".into()),
             status: SubscriptionStatus::Active,
             billing_cycle: BillingCycle::Monthly,
             custom_cycle_days: None,
@@ -212,8 +212,8 @@ pub fn default_subscriptions() -> Vec<SubscriptionRecord> {
         SubscriptionRecord {
             id: "sub-claude-pro".into(),
             provider_id: ProviderId::Claude,
-            plan_name: "Claude Pro".into(),
-            account_label: Some("Personal".into()),
+            plan_name: "Claude".into(),
+            account_label: Some("Pro / Max / Team".into()),
             status: SubscriptionStatus::Active,
             billing_cycle: BillingCycle::Monthly,
             custom_cycle_days: None,
@@ -236,8 +236,8 @@ pub fn default_subscriptions() -> Vec<SubscriptionRecord> {
         SubscriptionRecord {
             id: "sub-chatgpt-team".into(),
             provider_id: ProviderId::Chatgpt,
-            plan_name: "ChatGPT Business Team".into(),
-            account_label: Some("Team Workspace".into()),
+            plan_name: "ChatGPT".into(),
+            account_label: Some("Plus / Pro / Team".into()),
             status: SubscriptionStatus::Active,
             billing_cycle: BillingCycle::Monthly,
             custom_cycle_days: None,

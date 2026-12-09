@@ -167,7 +167,7 @@ fn classify_agy_error(raw: &str) -> ProviderError {
     ProviderError::Network(format!("Antigravity CLI (`agy usage`) failed: {summary}"))
 }
 
-/// Parses the JSON emitted by `agy usage --json` into Google AI Pro quota groups:
+/// Parses the JSON emitted by `agy usage --json` into Google AI quota groups:
 /// - "Gemini Models" (Weekly + 5-Hour)
 /// - "Claude & GPT Models" (Weekly + 5-Hour)
 pub fn parse_agy_usage_json(
@@ -267,7 +267,7 @@ pub fn parse_agy_usage_json(
 
     Ok(ProviderQuotaSnapshot {
         provider_id: ProviderId::Antigravity,
-        display_name: "Google AI Pro".to_string(),
+        display_name: "Google AI".to_string(),
         plan_badge: "Antigravity".to_string(),
         status: ProviderStatus::Connected,
         source_env: source.environment.clone(),

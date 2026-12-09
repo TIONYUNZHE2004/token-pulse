@@ -4,7 +4,7 @@ export const PROVIDER_META: Record<
   ProviderId,
   { name: string; accent: string; hi: string; lip: string }
 > = {
-  antigravity: { name: 'Google AI Pro', accent: '#4D8BFF', hi: '#7AA8FF', lip: '#2A5BC2' },
+  antigravity: { name: 'Google AI', accent: '#4D8BFF', hi: '#7AA8FF', lip: '#2A5BC2' },
   claude: { name: 'Claude', accent: '#D97757', hi: '#E8957A', lip: '#A2482C' },
   chatgpt: { name: 'ChatGPT', accent: '#10A37F', hi: '#27B892', lip: '#0A6E55' },
 };

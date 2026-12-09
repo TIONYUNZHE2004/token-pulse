@@ -47,7 +47,7 @@ export function createInitialMockState(): AppStatePayload {
     providers: [
       {
         providerId: 'antigravity',
-        displayName: 'Google AI Pro',
+        displayName: 'Google AI',
         planBadge: 'Antigravity',
         status: 'connected',
         sourceEnv: 'wsl2',
@@ -221,8 +221,8 @@ export function createInitialMockState(): AppStatePayload {
       {
         id: 'sub-antigravity-pro',
         providerId: 'antigravity',
-        planName: 'Google AI Pro',
-        accountLabel: 'Antigravity + Gemini',
+        planName: 'Google AI',
+        accountLabel: 'Antigravity (Plus / Pro / Ultra)',
         status: 'active',
         billingCycle: 'monthly',
         customCycleDays: null,

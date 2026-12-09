@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.2.2",
   "license": "MIT",
-  "description": "Local-first Windows 11/10 system tray, desktop HUD, and dashboard monitor for Google AI Pro (Antigravity), Claude, and ChatGPT/Codex subscriptions.",
+  "description": "Local-first Windows 11/10 system tray, desktop HUD, and dashboard monitor for Google AI (Antigravity), Claude, and ChatGPT/Codex subscriptions.",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -68,7 +68,7 @@ export function SubscriptionDrawer({ record, isNew = false, onClose, onSave, onD
                 onChange={(e) => setDraft({ ...draft, providerId: e.target.value as ProviderId })}
                 className={inputCls}
               >
-                <option value="antigravity">Google AI Pro</option>
+                <option value="antigravity">Google AI (Antigravity)</option>
                 <option value="claude">Claude Pro</option>
                 <option value="chatgpt">ChatGPT Team</option>
               </select>

@@ -456,7 +456,7 @@ export function App() {
                 setPreviewTrayOpen((v) => !v);
               }
             }}
-            title="!TokenPulse — Google AI Pro 56% · Claude 24% · ChatGPT 74%"
+            title="!TokenPulse — Google AI 56% · Claude 24% · ChatGPT 74%"
             className={`h-8 px-2.5 rounded-[8px] inline-flex items-center gap-2 transition-colors cursor-pointer ${
               previewStage === 'popover' && previewTrayOpen
                 ? 'bg-white/[0.14] text-white'

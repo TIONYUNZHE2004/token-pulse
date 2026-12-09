@@ -20,7 +20,7 @@ import { PopoverView } from './views/PopoverView';
 import { WidgetView } from './views/WidgetView';
 
 type WindowMode = 'popover' | 'dashboard' | 'widget';
-type PreviewStageMode = 'popover' | 'desktop' | 'pill' | 'dashboard';
+type PreviewStageMode = 'popover' | 'desktop' | 'deck' | 'capsule' | 'dashboard';
 
 function resolveInitialMode(): WindowMode {
   if (typeof window !== 'undefined') {
@@ -73,10 +73,16 @@ export function App() {
         const safeSkin: SkinId = validSkins.includes(initial.settings.skin)
           ? initial.settings.skin
           : 'graphite';
-        const validWidgetModes: WidgetMode[] = ['off', 'desktop', 'pill'];
-        const safeWidgetMode: WidgetMode = validWidgetModes.includes(initial.settings.widgetMode)
-          ? initial.settings.widgetMode
-          : 'desktop';
+        const rawWidgetMode = String(initial.settings.widgetMode ?? 'desktop');
+        const safeWidgetMode: WidgetMode =
+          rawWidgetMode === 'pill'
+            ? 'deck'
+            : rawWidgetMode === 'off' ||
+                rawWidgetMode === 'desktop' ||
+                rawWidgetMode === 'deck' ||
+                rawWidgetMode === 'capsule'
+              ? rawWidgetMode
+              : 'desktop';
         const normalized: AppStatePayload = {
           ...initial,
           settings: {
@@ -214,7 +220,7 @@ export function App() {
       widgetMode: nextMode,
       widgetClickThrough: false,
     });
-    if (!tauri && (nextMode === 'desktop' || nextMode === 'pill')) {
+    if (!tauri && (nextMode === 'desktop' || nextMode === 'deck' || nextMode === 'capsule')) {
       setPreviewStage(nextMode);
     }
   };
@@ -291,7 +297,8 @@ export function App() {
         <Rocker
           options={[
             { value: 'desktop', label: 'Desktop HUD' },
-            { value: 'pill', label: 'Floating Pill' },
+            { value: 'deck', label: 'Dual-Bar Deck' },
+            { value: 'capsule', label: 'Micro Capsule' },
             { value: 'popover', label: 'Tray Popover' },
             { value: 'dashboard', label: 'Dashboard' },
           ]}
@@ -384,11 +391,26 @@ export function App() {
               </div>
             )}
 
-            {previewStage === 'pill' && (
-              <div className="absolute right-6 bottom-6 w-[376px] h-[50px]">
+            {previewStage === 'deck' && (
+              <div className="absolute right-6 bottom-6 w-[436px] h-[50px]">
                 <WidgetView
                   state={state}
-                  modeOverride="pill"
+                  modeOverride="deck"
+                  refreshing={refreshing}
+                  nowMs={nowMs}
+                  onRefresh={() => void handleRefresh()}
+                  onSetWidgetMode={handleSetWidgetMode}
+                  onToggleLock={handleToggleWidgetLock}
+                  onOpenDashboard={(tab) => handleOpenDashboard(tab ?? 'overview')}
+                />
+              </div>
+            )}
+
+            {previewStage === 'capsule' && (
+              <div className="absolute right-6 bottom-6 w-[290px] h-[38px]">
+                <WidgetView
+                  state={state}
+                  modeOverride="capsule"
                   refreshing={refreshing}
                   nowMs={nowMs}
                   onRefresh={() => void handleRefresh()}

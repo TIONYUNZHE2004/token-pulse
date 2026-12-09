@@ -2,7 +2,7 @@ export type ProviderId = 'antigravity' | 'claude' | 'chatgpt';
 
 export type SkinId = 'graphite' | 'chroma' | 'tokyo' | 'stone';
 
-export type WidgetMode = 'off' | 'desktop' | 'pill';
+export type WidgetMode = 'off' | 'desktop' | 'deck' | 'capsule';
 
 export type ProviderStatus =
   | 'connected'

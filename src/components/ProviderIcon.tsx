@@ -15,11 +15,17 @@ export function ProviderIcon({
   size = 'sm',
 }: {
   providerId: ProviderId;
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
 }) {
   const meta = PROVIDER_META[providerId];
-  const box = size === 'md' ? 'w-8 h-8 rounded-[10px]' : 'w-7 h-7 rounded-[9px]';
-  const svgSize = size === 'md' ? 'w-[19px] h-[19px]' : 'w-4 h-4';
+  const box =
+    size === 'md'
+      ? 'w-8 h-8 rounded-[10px]'
+      : size === 'xs'
+        ? 'w-5 h-5 rounded-[6px]'
+        : 'w-7 h-7 rounded-[9px]';
+  const svgSize =
+    size === 'md' ? 'w-[19px] h-[19px]' : size === 'xs' ? 'w-3 h-3' : 'w-4 h-4';
 
   return (
     <span

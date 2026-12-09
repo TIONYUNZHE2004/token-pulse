@@ -30,8 +30,10 @@ const POPOVER_LOGICAL_WIDTH: f64 = 400.0;
 const POPOVER_LOGICAL_HEIGHT: f64 = 620.0;
 const WIDGET_DESKTOP_LOGICAL_WIDTH: f64 = 364.0;
 const WIDGET_DESKTOP_LOGICAL_HEIGHT: f64 = 444.0;
-const WIDGET_PILL_LOGICAL_WIDTH: f64 = 376.0;
-const WIDGET_PILL_LOGICAL_HEIGHT: f64 = 50.0;
+const WIDGET_DECK_LOGICAL_WIDTH: f64 = 436.0;
+const WIDGET_DECK_LOGICAL_HEIGHT: f64 = 50.0;
+const WIDGET_CAPSULE_LOGICAL_WIDTH: f64 = 290.0;
+const WIDGET_CAPSULE_LOGICAL_HEIGHT: f64 = 38.0;
 
 struct MonitorLayout {
     win_w: u32,
@@ -183,7 +185,8 @@ fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
 
     let (logical_w, logical_h) = match settings.widget_mode {
         WidgetMode::Desktop => (WIDGET_DESKTOP_LOGICAL_WIDTH, WIDGET_DESKTOP_LOGICAL_HEIGHT),
-        WidgetMode::Pill => (WIDGET_PILL_LOGICAL_WIDTH, WIDGET_PILL_LOGICAL_HEIGHT),
+        WidgetMode::Deck => (WIDGET_DECK_LOGICAL_WIDTH, WIDGET_DECK_LOGICAL_HEIGHT),
+        WidgetMode::Capsule => (WIDGET_CAPSULE_LOGICAL_WIDTH, WIDGET_CAPSULE_LOGICAL_HEIGHT),
         WidgetMode::Off => unreachable!(),
     };
 
@@ -221,7 +224,7 @@ fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
                     (layout.wa_right - win_w - layout.margin).max(layout.wa_left + layout.margin),
                     layout.wa_top + layout.margin,
                 ),
-                WidgetMode::Pill => (
+                WidgetMode::Deck | WidgetMode::Capsule => (
                     (layout.wa_right - win_w - layout.margin).max(layout.wa_left + layout.margin),
                     (layout.wa_bottom - win_h - layout.margin).max(layout.wa_top + layout.margin),
                 ),
@@ -239,7 +242,7 @@ fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
             let _ = widget.set_always_on_top(false);
             let _ = widget.set_always_on_bottom(true);
         }
-        WidgetMode::Pill => {
+        WidgetMode::Deck | WidgetMode::Capsule => {
             let _ = widget.set_always_on_bottom(false);
             let _ = widget.set_always_on_top(true);
         }
@@ -626,8 +629,12 @@ pub fn run() {
             let widget_desktop =
                 MenuItemBuilder::with_id("widget_desktop", "Widget: Desktop HUD (Wallpaper)")
                     .build(app)?;
-            let widget_pill =
-                MenuItemBuilder::with_id("widget_pill", "Widget: Floating Pill (Top)").build(app)?;
+            let widget_deck =
+                MenuItemBuilder::with_id("widget_deck", "Widget: Dual-Bar Deck (Top)")
+                    .build(app)?;
+            let widget_capsule =
+                MenuItemBuilder::with_id("widget_capsule", "Widget: Micro Capsule (Mini)")
+                    .build(app)?;
             let widget_off =
                 MenuItemBuilder::with_id("widget_off", "Hide Desktop Widget").build(app)?;
             let widget_lock = MenuItemBuilder::with_id(
@@ -650,7 +657,8 @@ pub fn run() {
                 .separator()
                 .items(&[
                     &widget_desktop,
-                    &widget_pill,
+                    &widget_deck,
+                    &widget_capsule,
                     &widget_off,
                     &widget_lock,
                     &widget_ghost,
@@ -670,8 +678,12 @@ pub fn run() {
                         s.widget_mode = WidgetMode::Desktop;
                         s.widget_click_through = false;
                     }),
-                    "widget_pill" => update_widget_settings_from_tray(app, |s| {
-                        s.widget_mode = WidgetMode::Pill;
+                    "widget_deck" => update_widget_settings_from_tray(app, |s| {
+                        s.widget_mode = WidgetMode::Deck;
+                        s.widget_click_through = false;
+                    }),
+                    "widget_capsule" => update_widget_settings_from_tray(app, |s| {
+                        s.widget_mode = WidgetMode::Capsule;
                         s.widget_click_through = false;
                     }),
                     "widget_off" => update_widget_settings_from_tray(app, |s| {

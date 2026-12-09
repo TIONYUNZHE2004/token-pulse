@@ -898,23 +898,26 @@ export function DashboardView({
                       options={[
                         { value: 'off', label: 'Off' },
                         { value: 'desktop', label: 'Desktop HUD' },
-                        { value: 'pill', label: 'Floating Pill' },
+                        { value: 'deck', label: 'Dual-Bar Deck' },
+                        { value: 'capsule', label: 'Micro Capsule' },
                       ]}
                       value={state.settings.widgetMode ?? 'desktop'}
                       onChange={(v) =>
                         void onSaveSettings({
                           ...state.settings,
-                          widgetMode: v as 'off' | 'desktop' | 'pill',
+                          widgetMode: v as 'off' | 'desktop' | 'deck' | 'capsule',
                           widgetClickThrough: false,
                         })
                       }
                     />
                     <div className="text-[11.5px] nb-ink-subtle leading-snug">
-                      {state.settings.widgetMode === 'pill'
-                        ? 'Floating Pill stays compactly on top in your screen corner.'
-                        : state.settings.widgetMode === 'desktop'
-                          ? 'Desktop HUD stays behind your normal apps right on your wallpaper.'
-                          : 'Widget is hidden; use the system tray icon or switch mode anytime.'}
+                      {state.settings.widgetMode === 'deck'
+                        ? 'Dual-Bar Deck floats on top showing both Weekly & 5-Hour bars simultaneously.'
+                        : state.settings.widgetMode === 'capsule'
+                          ? 'Micro Capsule tucks neatly in your corner (34px tall) with hover-reveal controls.'
+                          : state.settings.widgetMode === 'desktop'
+                            ? 'Desktop HUD stays behind your normal apps right on your wallpaper.'
+                            : 'Widget is hidden; use the system tray icon or switch mode anytime.'}
                     </div>
                   </div>
 

@@ -219,7 +219,9 @@ pub struct HistoryPoint {
 pub enum WidgetMode {
     Off,
     Desktop,
-    Pill,
+    #[serde(alias = "pill")]
+    Deck,
+    Capsule,
 }
 
 impl Default for WidgetMode {

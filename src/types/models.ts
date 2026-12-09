@@ -134,6 +134,7 @@ export interface AppSettings {
   widgetMode: WidgetMode;
   widgetOpacity: number;
   widgetLocked: boolean;
+  widgetClickThrough: boolean;
   widgetX?: number | null;
   widgetY?: number | null;
   selectedSources: Partial<Record<ProviderId, string>>;

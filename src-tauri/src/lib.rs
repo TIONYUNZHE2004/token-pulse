@@ -28,10 +28,10 @@ use tauri::window::{Effect, EffectState, EffectsBuilder};
 
 const POPOVER_LOGICAL_WIDTH: f64 = 400.0;
 const POPOVER_LOGICAL_HEIGHT: f64 = 620.0;
-const WIDGET_DESKTOP_LOGICAL_WIDTH: f64 = 356.0;
-const WIDGET_DESKTOP_LOGICAL_HEIGHT: f64 = 416.0;
-const WIDGET_PILL_LOGICAL_WIDTH: f64 = 316.0;
-const WIDGET_PILL_LOGICAL_HEIGHT: f64 = 54.0;
+const WIDGET_DESKTOP_LOGICAL_WIDTH: f64 = 364.0;
+const WIDGET_DESKTOP_LOGICAL_HEIGHT: f64 = 444.0;
+const WIDGET_PILL_LOGICAL_WIDTH: f64 = 376.0;
+const WIDGET_PILL_LOGICAL_HEIGHT: f64 = 50.0;
 
 struct MonitorLayout {
     win_w: u32,
@@ -246,10 +246,10 @@ fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
         WidgetMode::Off => {}
     }
 
-    let _ = widget.set_ignore_cursor_events(settings.widget_locked);
+    let _ = widget.set_ignore_cursor_events(settings.widget_click_through);
     let _ = widget.show();
 
-    // Re-assert bottom Z-order after show() so Desktop HUD stays behind normal apps
+    // Re-assert bottom Z-order and exact size after show() so WebView2 repaints cleanly
     if settings.widget_mode == WidgetMode::Desktop {
         let _ = widget.set_always_on_bottom(true);
     }
@@ -298,8 +298,11 @@ fn toggle_popover(app: &AppHandle, rect: Rect) {
         }
     }
 
+    // Position first to avoid a wrong-spot flash, then show, then re-apply DPI size & position
+    // while visible so Windows WebView2 always commits its compositor surface.
     position_popover_near_tray(app, rect);
     let _ = popover.show();
+    position_popover_near_tray(app, rect);
     let _ = popover.set_focus();
 }
 
@@ -406,7 +409,7 @@ async fn save_settings(
     *state.settings.write().await = settings.clone();
 
     let needs_window_update = prev.widget_mode != settings.widget_mode
-        || prev.widget_locked != settings.widget_locked
+        || prev.widget_click_through != settings.widget_click_through
         || prev.widget_x != settings.widget_x
         || prev.widget_y != settings.widget_y
         || (settings.widget_mode != WidgetMode::Off
@@ -504,23 +507,17 @@ pub fn run() {
 
             #[cfg(target_os = "windows")]
             {
-                if let Some(popover) = app.get_webview_window("popover") {
-                    let effects = EffectsBuilder::new()
-                        .effect(Effect::Acrylic)
-                        .effect(Effect::Blur)
-                        .state(EffectState::Active)
-                        .build();
-                    if popover.set_effects(effects).is_ok() {
-                        backdrop_mode = "acrylic".to_string();
-                    }
-                }
+                // Popover and Widget render their own rounded transparent surfaces directly;
+                // only apply native Mica/Acrylic backdrop to the full Dashboard window.
                 if let Some(dashboard) = app.get_webview_window("dashboard") {
                     let effects = EffectsBuilder::new()
                         .effect(Effect::Mica)
                         .effect(Effect::Acrylic)
                         .state(EffectState::Active)
                         .build();
-                    let _ = dashboard.set_effects(effects);
+                    if dashboard.set_effects(effects).is_ok() {
+                        backdrop_mode = "mica".to_string();
+                    }
                 }
             }
 
@@ -635,7 +632,12 @@ pub fn run() {
                 MenuItemBuilder::with_id("widget_off", "Hide Desktop Widget").build(app)?;
             let widget_lock = MenuItemBuilder::with_id(
                 "widget_toggle_lock",
-                "Toggle Widget Click-Through Lock",
+                "Toggle Widget Position Lock",
+            )
+            .build(app)?;
+            let widget_ghost = MenuItemBuilder::with_id(
+                "widget_toggle_click_through",
+                "Toggle Widget Click-Through (Ghost)",
             )
             .build(app)?;
             let widget_reset =
@@ -651,6 +653,7 @@ pub fn run() {
                     &widget_pill,
                     &widget_off,
                     &widget_lock,
+                    &widget_ghost,
                     &widget_reset,
                 ])
                 .separator()
@@ -665,21 +668,27 @@ pub fn run() {
                     "open_dashboard" => show_dashboard_window(app),
                     "widget_desktop" => update_widget_settings_from_tray(app, |s| {
                         s.widget_mode = WidgetMode::Desktop;
+                        s.widget_click_through = false;
                     }),
                     "widget_pill" => update_widget_settings_from_tray(app, |s| {
                         s.widget_mode = WidgetMode::Pill;
+                        s.widget_click_through = false;
                     }),
                     "widget_off" => update_widget_settings_from_tray(app, |s| {
                         s.widget_mode = WidgetMode::Off;
-                        s.widget_locked = false;
+                        s.widget_click_through = false;
                     }),
                     "widget_toggle_lock" => update_widget_settings_from_tray(app, |s| {
                         s.widget_locked = !s.widget_locked;
+                    }),
+                    "widget_toggle_click_through" => update_widget_settings_from_tray(app, |s| {
+                        s.widget_click_through = !s.widget_click_through;
                     }),
                     "widget_reset_pos" => update_widget_settings_from_tray(app, |s| {
                         s.widget_x = None;
                         s.widget_y = None;
                         s.widget_locked = false;
+                        s.widget_click_through = false;
                     }),
                     "refresh_now" => {
                         let st = app.state::<Arc<AppRuntimeState>>();

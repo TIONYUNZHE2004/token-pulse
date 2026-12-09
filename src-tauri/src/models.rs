@@ -247,6 +247,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub widget_locked: bool,
     #[serde(default)]
+    pub widget_click_through: bool,
+    #[serde(default)]
     pub widget_x: Option<i32>,
     #[serde(default)]
     pub widget_y: Option<i32>,
@@ -274,6 +276,7 @@ impl Default for AppSettings {
             widget_mode: WidgetMode::Desktop,
             widget_opacity: default_widget_opacity(),
             widget_locked: false,
+            widget_click_through: false,
             widget_x: None,
             widget_y: None,
             selected_sources: HashMap::new(),

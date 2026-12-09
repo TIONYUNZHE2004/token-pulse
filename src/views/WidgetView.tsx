@@ -8,6 +8,7 @@ import {
   Minimize2,
   RefreshCw,
   RotateCw,
+  Unlock,
 } from 'lucide-react';
 import { type CSSProperties, useMemo, useState } from 'react';
 import { ProviderIcon, Wordmark } from '../components/ProviderIcon';
@@ -88,7 +89,7 @@ function CompactGauge({
         </span>
       </div>
       <div className="mt-1 flex items-baseline justify-between gap-2">
-        <span className="font-display text-[22px] font-extrabold leading-none tabular-nums nb-ink">
+        <span className="font-display text-[22px] font-extrabold leading-none tabular-nums nb-ink whitespace-nowrap">
           {pct}
           <span className="text-[12px] font-bold nb-ink-muted ml-0.5">%</span>
         </span>
@@ -116,6 +117,7 @@ export function WidgetView({
   const [selectedGroups, setSelectedGroups] = useState<Record<string, string>>({});
   const effectiveMode: Exclude<WidgetMode, 'off'> =
     modeOverride ?? (state.settings.widgetMode === 'pill' ? 'pill' : 'desktop');
+  const positionLocked = Boolean(state.settings.widgetLocked);
 
   const alpha = Math.max(0.3, Math.min(1, (state.settings.widgetOpacity ?? 78) / 100));
   const glassStyle = { '--nb-widget-alpha': String(alpha) } as CSSProperties;
@@ -158,15 +160,19 @@ export function WidgetView({
     return (
       <div
         style={glassStyle}
-        className="w-full h-full rounded-full nb-widget-glass px-2.5 flex items-center justify-between gap-1.5 select-none overflow-hidden"
+        className="w-full h-full rounded-full nb-widget-glass px-2.5 flex items-center justify-between gap-2 select-none overflow-hidden"
       >
         {/* Drag Handle + Status Pulse */}
         <div
-          data-tauri-drag-region
-          title="Drag to move Floating Pill"
-          className="flex items-center gap-1 pl-0.5 pr-1 py-1.5 cursor-grab active:cursor-grabbing shrink-0"
+          data-tauri-drag-region={positionLocked ? undefined : true}
+          title={positionLocked ? 'Position locked' : 'Drag to move Floating Pill'}
+          className={`flex items-center gap-1 pl-0.5 pr-0.5 py-1.5 shrink-0 ${
+            positionLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+          }`}
         >
-          <GripVertical className="w-3.5 h-3.5 nb-ink-subtle pointer-events-none" />
+          {!positionLocked && (
+            <GripVertical className="w-3.5 h-3.5 nb-ink-subtle pointer-events-none" />
+          )}
           <span
             className={`w-2 h-2 rounded-full pointer-events-none ${isCritical ? 'nb-led-pulse' : ''}`}
             style={{
@@ -178,8 +184,8 @@ export function WidgetView({
           />
         </div>
 
-        {/* 3 Compact Live Quota Chips */}
-        <div className="flex items-center gap-1 flex-1 min-w-0 justify-center">
+        {/* 3 Compact Live Quota Chips — guaranteed single-line, zero overflow */}
+        <div className="flex items-center gap-1.5 flex-1 justify-center min-w-0">
           {state.providers.map((p) => {
             const low = lowestProviderRemaining(p);
             const pct = low !== null ? Math.round(low) : null;
@@ -201,16 +207,16 @@ export function WidgetView({
                 type="button"
                 title={tooltip}
                 onClick={() => onOpenDashboard('overview')}
-                className="nb-widget-card rounded-full px-2 py-1 flex items-center gap-1.5 cursor-pointer hover:brightness-110 transition-all min-w-0"
+                className="nb-widget-card rounded-full px-2.5 py-1 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer hover:brightness-110 transition-all"
               >
                 <span
                   className="w-1.5 h-1.5 rounded-full shrink-0"
                   style={{ background: color }}
                 />
-                <span className="font-mono text-[10.5px] font-bold nb-ink-muted">
+                <span className="font-mono text-[10.5px] font-bold nb-ink-muted leading-none">
                   {shortProviderCode(p.providerId)}
                 </span>
-                <span className="font-mono text-[11px] font-extrabold nb-ink tabular-nums">
+                <span className="font-mono text-[11px] font-extrabold nb-ink tabular-nums leading-none">
                   {pct !== null ? `${pct}%` : '--'}
                 </span>
               </button>
@@ -248,14 +254,21 @@ export function WidgetView({
       style={glassStyle}
       className="w-full h-full rounded-[20px] nb-widget-glass flex flex-col overflow-hidden select-none"
     >
-      {/* Draggable Header Bar */}
+      {/* Draggable Header Bar (dragging pauses when position-locked; all buttons stay clickable) */}
       <header
-        data-tauri-drag-region
-        className="h-10 px-3 flex items-center justify-between gap-2 shrink-0 cursor-grab active:cursor-grabbing border-b"
+        data-tauri-drag-region={positionLocked ? undefined : true}
+        className={`h-10 px-3 flex items-center justify-between gap-2 shrink-0 border-b ${
+          positionLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+        }`}
         style={{ borderColor: 'var(--nb-stroke-divider)' }}
       >
-        <div data-tauri-drag-region className="flex items-center gap-1.5 min-w-0">
-          <GripVertical className="w-3.5 h-3.5 nb-ink-subtle shrink-0 pointer-events-none" />
+        <div
+          data-tauri-drag-region={positionLocked ? undefined : true}
+          className="flex items-center gap-1.5 min-w-0"
+        >
+          {!positionLocked && (
+            <GripVertical className="w-3.5 h-3.5 nb-ink-subtle shrink-0 pointer-events-none" />
+          )}
           <div className="pointer-events-none">
             <Wordmark size={15} />
           </div>
@@ -277,11 +290,18 @@ export function WidgetView({
           </button>
           <button
             type="button"
-            title="Lock click-through (unlock from tray menu or settings)"
+            title={
+              positionLocked
+                ? 'Position locked — click to unlock dragging'
+                : 'Lock widget position (disables dragging)'
+            }
             onClick={onToggleLock}
-            className="w-6 h-6 rounded-[7px] flex items-center justify-center nb-ink-muted hover:nb-ink hover:bg-white/10 transition-colors cursor-pointer"
+            className="w-6 h-6 rounded-[7px] flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer"
+            style={{
+              color: positionLocked ? 'var(--nb-accent)' : 'var(--nb-ink-muted)',
+            }}
           >
-            <Lock className="w-3.5 h-3.5" />
+            {positionLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
           </button>
           <button
             type="button"
@@ -342,7 +362,7 @@ export function WidgetView({
                               [provider.providerId]: g.id,
                             }))
                           }
-                          className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold transition-colors cursor-pointer ${
+                          className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                             active ? 'nb-ink bg-white/15' : 'nb-ink-subtle hover:nb-ink-muted'
                           }`}
                         >

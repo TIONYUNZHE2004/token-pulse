@@ -883,6 +883,7 @@ export function DashboardView({
                         widgetX: null,
                         widgetY: null,
                         widgetLocked: false,
+                        widgetClickThrough: false,
                       })
                     }
                   >
@@ -904,7 +905,7 @@ export function DashboardView({
                         void onSaveSettings({
                           ...state.settings,
                           widgetMode: v as 'off' | 'desktop' | 'pill',
-                          widgetLocked: v === 'off' ? false : state.settings.widgetLocked,
+                          widgetClickThrough: false,
                         })
                       }
                     />
@@ -943,9 +944,9 @@ export function DashboardView({
 
                     <div className="flex items-center justify-between gap-3 text-[13px] font-semibold nb-ink">
                       <div>
-                        <div>Lock position (click-through)</div>
+                        <div>Lock widget position</div>
                         <div className="text-[11px] font-normal nb-ink-subtle">
-                          Unlock anytime here or from the tray right-click menu.
+                          Prevents accidental dragging; all buttons stay clickable.
                         </div>
                       </div>
                       <TactileSwitch
@@ -954,6 +955,22 @@ export function DashboardView({
                           void onSaveSettings({ ...state.settings, widgetLocked: v })
                         }
                         label="Lock widget position"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-[13px] font-semibold nb-ink">
+                      <div>
+                        <div>Click-through ghost mode</div>
+                        <div className="text-[11px] font-normal nb-ink-subtle">
+                          Passes clicks to wallpaper. Toggle off here or via tray right-click menu.
+                        </div>
+                      </div>
+                      <TactileSwitch
+                        checked={Boolean(state.settings.widgetClickThrough)}
+                        onChange={(v) =>
+                          void onSaveSettings({ ...state.settings, widgetClickThrough: v })
+                        }
+                        label="Click-through ghost mode"
                       />
                     </div>
                   </div>

@@ -303,6 +303,7 @@ export function createInitialMockState(): AppStatePayload {
       widgetMode: 'desktop',
       widgetOpacity: 78,
       widgetLocked: false,
+      widgetClickThrough: false,
       widgetX: null,
       widgetY: null,
       selectedSources: {},

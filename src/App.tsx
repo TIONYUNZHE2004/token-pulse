@@ -89,6 +89,7 @@ export function App() {
                 ? Math.max(30, Math.min(100, initial.settings.widgetOpacity))
                 : 78,
             widgetLocked: Boolean(initial.settings.widgetLocked),
+            widgetClickThrough: Boolean(initial.settings.widgetClickThrough),
           },
         };
         setState(normalized);
@@ -211,7 +212,7 @@ export function App() {
     void handleSaveSettings({
       ...state.settings,
       widgetMode: nextMode,
-      widgetLocked: nextMode === 'off' ? false : state.settings.widgetLocked,
+      widgetClickThrough: false,
     });
     if (!tauri && (nextMode === 'desktop' || nextMode === 'pill')) {
       setPreviewStage(nextMode);
@@ -223,8 +224,8 @@ export function App() {
     const nextLocked = !state.settings.widgetLocked;
     void handleSaveSettings({ ...state.settings, widgetLocked: nextLocked });
     showToast(
-      nextLocked ? 'Widget Locked' : 'Widget Unlocked',
-      nextLocked ? 'Unlock from tray right-click menu' : 'Drag anywhere to reposition'
+      nextLocked ? 'Position Locked' : 'Position Unlocked',
+      nextLocked ? 'Dragging disabled — click lock icon to unlock' : 'Drag header to reposition'
     );
   };
 
@@ -369,7 +370,7 @@ export function App() {
             </div>
 
             {previewStage === 'desktop' && (
-              <div className="absolute right-6 top-6 w-[356px] h-[416px]">
+              <div className="absolute right-6 top-6 w-[364px] h-[444px]">
                 <WidgetView
                   state={state}
                   modeOverride="desktop"
@@ -384,7 +385,7 @@ export function App() {
             )}
 
             {previewStage === 'pill' && (
-              <div className="absolute right-6 bottom-6 w-[316px] h-[54px]">
+              <div className="absolute right-6 bottom-6 w-[376px] h-[50px]">
                 <WidgetView
                   state={state}
                   modeOverride="pill"

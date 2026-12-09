@@ -444,6 +444,41 @@ fn open_dashboard(app: AppHandle) {
     show_dashboard_window(&app);
 }
 
+fn redact_segment_after_marker(input: &str, marker: &str, sep: char) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find(marker) {
+        let prefix_end = idx + marker.len();
+        out.push_str(&rest[..prefix_end]);
+        let after = &rest[prefix_end..];
+        if let Some(sep_idx) = after.find(sep) {
+            out.push_str("<user>");
+            rest = &after[sep_idx..];
+        } else {
+            out.push_str("<user>");
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn redact_user_path(path: &str) -> String {
+    let s = redact_segment_after_marker(path, r"\Users\", '\\');
+    let s = redact_segment_after_marker(&s, r"\home\", '\\');
+    redact_segment_after_marker(&s, "/home/", '/')
+}
+
+fn redact_source_id(id: &str) -> String {
+    if let Some((prefix, _user)) = id.rsplit_once(':') {
+        if prefix.contains(":wsl:") {
+            return format!("{prefix}:<user>");
+        }
+    }
+    id.to_string()
+}
+
 #[tauri::command]
 async fn get_sanitized_diagnostics(
     state: State<'_, Arc<AppRuntimeState>>,
@@ -455,6 +490,8 @@ async fn get_sanitized_diagnostics(
         .map(|mut p| {
             p.account_label = p.account_label.map(|_| "[REDACTED]".to_string());
             for src in &mut p.discovered_sources {
+                src.id = redact_source_id(&src.id);
+                src.path_or_endpoint = redact_user_path(&src.path_or_endpoint);
                 src.account_hint = src.account_hint.as_ref().map(|_| "[REDACTED]".to_string());
             }
             p
@@ -468,6 +505,31 @@ async fn get_sanitized_diagnostics(
         "providers": providers
     }))
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn redacts_windows_wsl_and_linux_usernames() {
+        assert_eq!(
+            redact_user_path(r"C:\Users\alice\.codex\auth.json"),
+            r"C:\Users\<user>\.codex\auth.json"
+        );
+        assert_eq!(
+            redact_user_path(r"\\wsl.localhost\Ubuntu\home\bob\.claude\.credentials.json"),
+            r"\\wsl.localhost\Ubuntu\home\<user>\.claude\.credentials.json"
+        );
+        assert_eq!(
+            redact_user_path("/home/charlie/.local/bin/agy"),
+            "/home/<user>/.local/bin/agy"
+        );
+        assert_eq!(
+            redact_source_id("antigravity:agy:wsl:Ubuntu:charlie"),
+            "antigravity:agy:wsl:Ubuntu:<user>"
+        );
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

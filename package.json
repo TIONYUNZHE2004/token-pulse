@@ -2,7 +2,8 @@
   "name": "token-pulse",
   "private": true,
   "version": "0.2.2",
-  "description": "Local-first Windows 11 system tray & dashboard monitor for Google AI Pro (Gemini), Claude Pro, and ChatGPT Business Team quotas, reset timers, and subscription renewals.",
+  "license": "MIT",
+  "description": "Local-first Windows 11/10 system tray, desktop HUD, and dashboard monitor for Google AI Pro (Antigravity), Claude, and ChatGPT/Codex subscriptions.",
   "type": "module",
   "scripts": {
     "dev": "vite",

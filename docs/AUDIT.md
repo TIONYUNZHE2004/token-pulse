@@ -1,0 +1,96 @@
+# TokenPulse Code Audit — 2026-12-10
+
+Scope: every tracked file at `de76fc7` (Rust core, React frontend, Tauri config, CI, docs).
+Method: line-by-line read, plus the toolchain runs below. No Windows host was available, so Windows-only runtime behavior is reasoned from code, not observed.
+
+Labels: **Fact** = verified by code or a tool run. **Inference** = reasoned from documented library or OS behavior, not reproduced here.
+
+## Toolchain results
+
+| Check | Result |
+| :--- | :--- |
+| `pnpm test` | 7/7 pass |
+| `pnpm build` (tsc + vite) | Pass. One 760 kB JS chunk |
+| `cargo test` (Linux) | 6/6 pass |
+| `cargo clippy --all-targets` | 5 warnings, 0 errors |
+| `pnpm audit --prod` | No known vulnerabilities |
+| `pnpm audit` (incl. dev) | 2 critical + 3 moderate, all in the `vitest` chain (dev-only) |
+| `cargo audit` | 1 vulnerability (RUSTSEC-2026-0459, SQLite), 4 "unmaintained" warnings |
+| Secret scan of full git history | Nothing found |
+| Network endpoints vs `SECURITY.md` | Match |
+
+## High
+
+### H1. Four settings toggles and per-plan alerts do nothing — Fact
+- `launchAtLogin`, `notifyLowQuota`, `notifyRenewals`, `pauseWhenIdle`, and each plan's "Windows notification" / "Remind me" are saved but never read.
+- No code calls the autostart or notification plugins (`grep` finds only `.plugin(...init())` in `src-tauri/src/lib.rs:543-547`).
+- README and SECURITY.md advertise these features.
+- Side effect: `store:default`, `autostart:default`, `notification:default` are granted to all three windows (`src-tauri/capabilities/default.json`) for no use. That is unneeded IPC surface.
+- **Fix:** implement them (backend check after each poll + daily renewal check; `tauri_plugin_autostart::ManagerExt` on toggle), or hide the toggles and drop the plugins.
+
+### H2. `Cargo.lock` is not committed — Fact
+- `git ls-files` has no `Cargo.lock`; it is not ignored either.
+- Every CI build resolves ~511 Rust crates fresh. `cargo test` in CI has no `--locked`.
+- This contradicts README/SECURITY "dependencies are intentionally frozen".
+- **Fix:** commit `src-tauri/Cargo.lock`; use `cargo test --locked` and `tauri build -- --locked` in CI.
+
+### H3. Widget jumps back after a drag — Fact (code path), not run on Windows
+1. User drags the widget. The `Moved` handler saves `widget_x/y` in the backend (`lib.rs:634-662`) but emits no `usage:updated`.
+2. Every window still holds the old `widgetX/widgetY` in React state.
+3. Any later settings change (skin, sound, opacity, …) sends `{...state.settings}` (`App.tsx:157`).
+4. `save_settings` sees `widget_x` differ (`lib.rs:414-417`), calls `apply_widget_settings`, moves the widget back, and persists the stale position.
+- **Fix:** emit `usage:updated` after the drag save, and/or make `save_settings` ignore `widget_x/y` from the frontend unless an explicit reset is requested.
+
+### H4. Timed-out child processes are never killed — Fact (tokio semantics); leak frequency is Inference
+- `run_local_silent` and `run_wsl_exec_as_user` wrap `output()` / `wait_with_output()` in `tokio::time::timeout` (`wsl.rs:103`, `wsl.rs:147`). The poller adds another 25 s timeout (`poller.rs:164`).
+- Tokio's `Command` defaults to `kill_on_drop(false)`. A dropped future leaves the child running.
+- A hung `agy` or `codex app-server` leaks one process per poll (every 1–10 min).
+- **Fix:** `cmd.kill_on_drop(true)` in all three spawn helpers.
+
+### H5. Diagnostics export leaks usernames and paths — Fact
+- `get_sanitized_diagnostics` redacts `accountLabel`, source ids, paths and hints (`lib.rs:486-499`), but not `lastError`.
+- `lastError` can hold `Failed to spawn C:\Users\<name>\...\agy.exe: ...` (`wsl.rs:138`) or raw CLI stderr (`google.rs:166-167`).
+- README line 136 claims usernames are auto-redacted.
+- **Fix:** run `redact_user_path` over `last_error` and `source_label`; add a test with a spawn-error string.
+
+### H6. Bundled SQLite has a known CVE — Fact
+- `cargo audit`: RUSTSEC-2026-0459 in `libsqlite3-sys 0.30.1` (via `rusqlite 0.32`). Patched in `libsqlite3-sys >= 0.39.0`.
+- Exploitability is low: the DB is local and only holds rows the app writes (Inference).
+- **Fix:** bump `rusqlite` to a release that pulls `libsqlite3-sys >= 0.39`.
+
+## Medium
+
+| # | Finding | Where | Label |
+| :--- | :--- | :--- | :--- |
+| M1 | `Command::new("codex")` on Windows resolves only `codex.exe`. An npm install ships `codex.cmd`, so the RPC fallback fails with "not available". | `providers/chatgpt.rs:389` | Inference |
+| M2 | Codex app-server: stdin is closed right after the two requests, and no `initialized` notification is sent. The server may exit on EOF before answering id 2. Needs a test against a real `codex`. | `chatgpt.rs:383-394`, `wsl.rs:140-145` | Inference |
+| M3 | "Open dashboard on tab X" from popover/widget is ignored. `setDashboardTab` updates the *calling* window's state; the dashboard window keeps its own tab. | `App.tsx:206-214`, `WidgetView.tsx` / `PopoverView.tsx` `onOpenDashboard('subscriptions'\|'connections')` | Fact |
+| M4 | Every `usage:updated` carries the full 30-day history: at 180 s polls that is up to ~43,200 rows (3 providers × 480/day × 30), re-read from SQLite and sent to 3 windows. The opacity slider fires one save + emit per 2% step. | `poller.rs:47`, `DashboardView.tsx:932-943` | Fact (size is arithmetic) |
+| M5 | `"csp": null`. Any injected script gets full IPC. React escaping keeps risk low today. | `tauri.conf.json:69` | Fact |
+| M6 | "Custom days" billing cycle has no input for the day count, so it is always 30. | `SubscriptionDrawer.tsx:127` | Fact |
+| M7 | Month-end drift: Jan 31 → Feb 28 → Mar 28 → … forever, in both Rust and TS. Keep the original anchor day. | `storage.rs:263`, `subscriptions.ts:291` | Fact |
+| M8 | Plan labels are still hardcoded: ChatGPT RPC badge and group title "Business Team"; Claude env token and session key badge "Pro"; drawer options "Claude Pro" / "ChatGPT Team". | `chatgpt.rs:172-173,262,269`; `claude.rs:269,276`; `SubscriptionDrawer.tsx:72-73` | Fact |
+| M9 | A new poll interval applies only after the current sleep ends (up to 10 min). Manual refresh can run in parallel with a scheduled poll, so CLIs are spawned twice. | `poller.rs:273-283`, `lib.rs:320-329` | Fact |
+
+## Low
+
+- **L1 — Fact.** UI errors are swallowed: `handleSaveSettings`, drawer save/delete and copy-diagnostics have no `catch`, so the user gets no toast. Delete has no confirmation.
+- **L2 — Fact (header) / Inference (impact).** Claude requests send `User-Agent: claude-code/1.0.0` (`claude.rs:290`), which pretends to be the official client. It may break, or breach provider terms.
+- **L3 — Fact.** CI actions are pinned by tag, not commit SHA. CI uses pnpm 11, but `package.json` has no `packageManager` field. The dev-only `vitest 3` chain has open advisories: upgrade to `vitest >= 4.1.12`.
+- **L4 — Fact.** README says the Rust core is "~1,600 LOC". It is 3,403 lines.
+- **L5 — Fact.** Dead code: `DiscoveryContext.app_data_dir`, `select_preferred_source`, `run_wsl_exec`. Plus 5 clippy warnings.
+- **L6 — Fact.** All 3 webviews load one 760 kB JS bundle. Recharts is used only by the dashboard. Lazy-load the views.
+- **L7 — Fact.** `App.tsx:104`: if the component unmounts before `listen()` resolves, the listener leaks.
+- **L8 — Fact.** `monitor_contains_point` uses inclusive right/bottom edges (`lib.rs:74`), so a point on a shared edge matches 2 monitors.
+- **L9 — Fact.** The "5-Hour Remaining Trend" chart silently uses the weekly value when the 5h value is null (`DashboardView.tsx:218`).
+- **L10 — Fact.** Claude sources are sorted by `expiresAt`, so explicit overrides (`CLAUDE_CODE_OAUTH_TOKEN`, session key) sort last (`claude.rs:220-228`). The comparator re-reads credential files on every comparison.
+
+## Test coverage gaps — Fact
+There are 13 tests in total, all parser or date-math units. Nothing covers the poller (backoff, fallback order), auto-rollover, the settings and widget flows, or the Tauri commands. H3, H4, M3 and M7 would each be caught by a small test.
+
+## Recommended order
+1. H2 + H6 + L3: lockfile, SQLite bump, vitest bump. Mechanical, low risk.
+2. H4 + H5: one-line `kill_on_drop` and redaction of `last_error`.
+3. H3 + M3 + M4: settings and state sync between windows (one design change: the backend owns settings and emits on every change, and history is fetched only by the dashboard).
+4. H1: implement or remove the dead toggles and plugins.
+5. M1/M2: verify on a real Windows box with an npm-installed Codex.

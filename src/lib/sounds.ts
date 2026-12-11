@@ -92,7 +92,7 @@ export function playSwitchDetent(on: boolean): void {
   osc.stop(now + 0.06);
 }
 
-/** Warm two-note marimba/kalimba chord for Sync complete & Mark Renewed */
+/** Warm two-note marimba/kalimba chord for Sync complete */
 export function playSyncChime(): void {
   const ctx = getContext();
   if (!ctx) return;

@@ -41,7 +41,7 @@ grep -rn "https\?://" src-tauri/src/ src/
 *(There are no other outbound URLs in the codebase.)*
 
 ### 5. Strictly Read-Only Credential & Privacy Rules
-* **Never mutates third-party credentials:** Never writes to `~/.claude/`, `~/.codex/`, or `~/.gemini/`, and never rotates OAuth refresh tokens owned by your CLIs.
+* **Never mutates third-party credentials:** Never writes to `~/.claude/`, `~/.claude.json`, `~/.codex/`, or `~/.gemini/`, and never rotates OAuth refresh tokens owned by your CLIs. `~/.claude.json` is read only for `oauthAccount.emailAddress`, to label which Claude account a source belongs to.
 * **Zero DPAPI / browser cookie scraping:** Never reads Chromium/Edge encrypted cookie stores.
 * **Zero telemetry & zero CDN loads:** All fonts (`@fontsource/*`) and UI assets are bundled offline inside the app; zero analytics, crash reporters, or remote scripts exist.
 * **No admin privileges:** Installs per-user (`currentUser`).

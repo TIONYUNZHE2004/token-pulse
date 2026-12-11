@@ -230,12 +230,11 @@ export function WidgetView({
                     className="inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:brightness-125 transition-all"
                   >
                     <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${isCrit ? 'nb-led-pulse' : ''}`}
-                      style={{
-                        background: dotColor,
-                        boxShadow: isCrit ? `0 0 8px ${dotColor}` : undefined,
-                      }}
-                    />
+                      className={`font-mono text-[9.5px] font-extrabold leading-none shrink-0 ${isCrit ? 'nb-led-pulse' : ''}`}
+                      style={{ color: dotColor }}
+                    >
+                      {shortProviderCode(p.providerId)}
+                    </span>
                     <span
                       className={`font-mono text-[11.5px] font-extrabold tabular-nums leading-none ${notLive ? 'opacity-50' : ''}`}
                       style={{ color: isCrit ? 'var(--nb-ring-critical)' : 'var(--nb-ink)' }}

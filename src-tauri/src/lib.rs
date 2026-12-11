@@ -319,7 +319,18 @@ async fn refresh_all_providers(
     app: AppHandle,
     state: State<'_, Arc<AppRuntimeState>>,
 ) -> Result<AppStatePayload, String> {
-    let providers = poll_all_providers(state.inner().clone(), &app, true).await;
+    let providers = poll_all_providers(state.inner().clone(), &app, true, None).await;
+    let settings = state.settings.read().await.clone();
+    Ok(state.build_payload(providers, settings))
+}
+
+#[tauri::command]
+async fn refresh_provider(
+    app: AppHandle,
+    state: State<'_, Arc<AppRuntimeState>>,
+    provider_id: ProviderId,
+) -> Result<AppStatePayload, String> {
+    let providers = poll_all_providers(state.inner().clone(), &app, true, Some(provider_id)).await;
     let settings = state.settings.read().await.clone();
     Ok(state.build_payload(providers, settings))
 }
@@ -393,6 +404,46 @@ fn redact_user_path(path: &str) -> String {
     redact_segment_after_marker(&s, "/home/", '/')
 }
 
+/// Replaces anything shaped like `local@domain.tld` with `<email>`.
+fn redact_emails(input: &str) -> String {
+    let is_local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
+    let is_domain = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '@' {
+            let mut start = i;
+            while start > 0 && is_local(chars[start - 1]) {
+                start -= 1;
+            }
+            let mut end = i + 1;
+            while end < chars.len() && is_domain(chars[end]) {
+                end += 1;
+            }
+            let domain: String = chars[i + 1..end].iter().collect();
+            let domain = domain.trim_end_matches('.');
+            if start < i && domain.contains('.') {
+                // Drop the local part already copied, then emit the placeholder.
+                for _ in start..i {
+                    out.pop();
+                }
+                out.push_str("<email>");
+                i += 1 + domain.chars().count();
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Redacts user names in paths and any email addresses in free text.
+fn redact_text(input: &str) -> String {
+    redact_emails(&redact_user_path(input))
+}
+
 fn redact_source_id(id: &str) -> String {
     if let Some((prefix, _user)) = id.rsplit_once(':') {
         if prefix.contains(":wsl:") {
@@ -412,9 +463,12 @@ async fn get_sanitized_diagnostics(
         .into_iter()
         .map(|mut p| {
             p.account_label = p.account_label.map(|_| "[REDACTED]".to_string());
+            p.last_error = p.last_error.as_deref().map(redact_text);
+            p.source_label = redact_text(&p.source_label);
             for src in &mut p.discovered_sources {
                 src.id = redact_source_id(&src.id);
                 src.path_or_endpoint = redact_user_path(&src.path_or_endpoint);
+                src.label = redact_text(&src.label);
                 src.account_hint = src.account_hint.as_ref().map(|_| "[REDACTED]".to_string());
             }
             p
@@ -452,6 +506,19 @@ mod diagnostics_tests {
             redact_source_id("antigravity:agy:wsl:Ubuntu:charlie"),
             "antigravity:agy:wsl:Ubuntu:<user>"
         );
+    }
+
+    #[test]
+    fn redacts_spawn_errors_and_emails_in_free_text() {
+        assert_eq!(
+            redact_text(r"Failed to spawn C:\Users\alice\AppData\Local\agy\bin\agy.exe: not found"),
+            r"Failed to spawn C:\Users\<user>\AppData\Local\agy\bin\agy.exe: not found"
+        );
+        assert_eq!(
+            redact_text("signed in as dana.lee+work@example.co.uk. Retry later"),
+            "signed in as <email>. Retry later"
+        );
+        assert_eq!(redact_text("no email @ here"), "no email @ here");
     }
 }
 
@@ -715,6 +782,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_state,
             refresh_all_providers,
+            refresh_provider,
             save_settings,
             set_popover_pinned,
             open_dashboard,

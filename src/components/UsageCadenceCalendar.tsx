@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { HistoryPoint, ProviderId } from '../types/models';
 
+/** History is kept for 30 days, so 5 weeks covers every recorded day. Keep in sync with the grid classes. */
+const WEEKS = 5;
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const LEVEL_TEXT = ['No recorded usage', 'Light usage', 'Moderate usage', 'Heavy usage'];
 
@@ -29,7 +31,7 @@ function buildCalendarWeeks(
   history: HistoryPoint[],
   filter: 'all' | ProviderId,
   isSampleData: boolean,
-  weeksCount = 12
+  weeksCount = WEEKS
 ): CalendarWeek[] {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -126,7 +128,7 @@ export function UsageCadenceCalendar({
   isSampleData: boolean;
 }) {
   const weeks = useMemo(
-    () => buildCalendarWeeks(history, filter, isSampleData, 12),
+    () => buildCalendarWeeks(history, filter, isSampleData, WEEKS),
     [history, filter, isSampleData]
   );
   const [hovered, setHovered] = useState<CalendarDayCell | null>(null);
@@ -135,7 +137,7 @@ export function UsageCadenceCalendar({
     <div className="nb-module rounded-[20px] p-5 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="nb-label">12-Week Usage Cadence</span>
+          <span className="nb-label">{WEEKS}-Week Usage Cadence</span>
           <span className="font-mono text-[11px] font-semibold nb-ink-muted tabular-nums">
             {hovered
               ? `${hovered.weekday}, ${hovered.label} · ${
@@ -164,7 +166,7 @@ export function UsageCadenceCalendar({
       <div className="nb-well rounded-[14px] p-4 overflow-x-auto">
         <div className="min-w-[440px]">
           {/* Month Headers Row */}
-          <div className="grid grid-cols-[36px_repeat(12,minmax(0,1fr))] gap-2 mb-2">
+          <div className="grid grid-cols-[36px_repeat(5,minmax(0,1fr))] gap-2 mb-2">
             <span />
             {weeks.map((week, wIdx) => (
               <span
@@ -181,7 +183,7 @@ export function UsageCadenceCalendar({
             {DAY_LABELS.map((dayName, dayIdx) => (
               <div
                 key={dayName}
-                className="grid grid-cols-[36px_repeat(12,minmax(0,1fr))] gap-2 items-center"
+                className="grid grid-cols-[36px_repeat(5,minmax(0,1fr))] gap-2 items-center"
               >
                 <span className="font-mono text-[10.5px] font-bold nb-ink-subtle">
                   {dayName}

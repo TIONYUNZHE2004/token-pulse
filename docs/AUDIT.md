@@ -132,3 +132,27 @@ Removed in full: the "Set date" badge, the Next Renewal tile, the Renewals tab, 
 | D10 | ChatGPT plan badge/title still hardcoded "Business Team" on the RPC path (= M8). | `chatgpt.rs` | Fact |
 | D11 | The preview mode switcher wraps and overlaps at viewports ≤ 1024 px wide (preview only). | `App.tsx` preview `Rocker` | Fact |
 | D12 | "Open dashboard on tab X" from the popover or widget is ignored (= M3). | `App.tsx` | Fact |
+
+---
+
+# Update — 2026-12-11: fixes applied (history, labels, supply chain)
+
+| ID | Status | Change |
+| :--- | :--- | :--- |
+| H2 | Fixed | `src-tauri/Cargo.lock` committed; CI runs `cargo test --locked`. |
+| H4 | Fixed | `kill_on_drop(true)` on every spawned `wsl.exe`, `agy`, `codex` and `where`/`which`. |
+| H5 | Fixed | Diagnostics redact usernames in paths and email addresses in `lastError`, `sourceLabel` and source labels. New unit test. |
+| H6 | Fixed | `rusqlite` 0.32 → 0.44 (`libsqlite3-sys` 0.41). `cargo audit`: 0 vulnerabilities (4 "unmaintained" notices remain, with no fix available). |
+| D1 | Fixed | History records **every** quota group (new `group_id` column, added automatically to existing databases). |
+| D2 | Fixed | The chart plots the **lowest** value per hour/day across all groups and samples. |
+| D3 | Fixed | The chart has an explicit 5-Hour / Weekly toggle; there is no silent fallback. |
+| D4 | Fixed | The calendar shows 5 weeks, which covers the 30 days of retained history. |
+| D5 | Fixed | The Claude account line shows the signed-in email from `~/.claude.json` (read-only), not the tier code. |
+| D6 | Fixed | "Test" and "Use" re-sync only their own provider (new `refresh_provider` command). |
+| D7 | Fixed | The Micro Capsule labels each provider (AG / CL / GPT) in its brand color. |
+| M4 | Mitigated | `load_history` returns one row per provider, group and hour (lowest value): at most ~2,900 rows in 30 days, instead of ~43,000+. |
+| — | Fixed | Stale snapshots are no longer written to history. The old code re-recorded cached numbers on every failed poll, and a single-provider refresh would have re-recorded the others. |
+
+New tests: 5 Rust (redaction, per-group history, hourly minimum, schema upgrade, Claude account email). Total: 11 Rust + 4 TS, all passing.
+
+Still open from the lists above: H1 (launch-at-login, low-quota and pause-when-idle toggles do nothing), M1/M2 (Codex on Windows, needs a real host), M3/D12 (dashboard tab deep-link across windows), M5 (CSP), M8/D10 (hardcoded "Business Team"), M9, D8, D9, D11, L1–L10, and the dev-only `vitest` advisories (L3).

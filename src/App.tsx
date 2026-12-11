@@ -7,11 +7,12 @@ import {
   isTauriRuntime,
   openDashboardWindow,
   refreshAllProviders,
+  refreshProvider,
   saveSettings,
   setPopoverPinned,
   subscribeUsageUpdates,
 } from './lib/tauri';
-import type { AppSettings, AppStatePayload, ProviderQuotaSnapshot, SkinId, WidgetMode } from './types/models';
+import type { AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, SkinId, WidgetMode } from './types/models';
 import { DashboardView, type DashboardTab } from './views/DashboardView';
 import { PopoverView } from './views/PopoverView';
 import { WidgetView } from './views/WidgetView';
@@ -163,6 +164,26 @@ export function App() {
     }
   };
 
+  const handleTestProvider = async (providerId: ProviderId) => {
+    setRefreshing(true);
+    try {
+      const updated = await refreshProvider(providerId);
+      setState(updated);
+      setNowMs(Date.now());
+      const p = updated.providers.find((x) => x.providerId === providerId);
+      if (p?.status === 'connected') {
+        playSyncChime();
+        showToast(`${p.displayName} Connected`, p.sourceLabel);
+      } else {
+        showToast(`${p?.displayName ?? providerId} Not Connected`, p?.lastError ?? 'Check Sources');
+      }
+    } catch (err) {
+      showToast('Test Failed', err instanceof Error ? err.message : 'Check Sources');
+    } finally {
+      setTimeout(() => setRefreshing(false), 380);
+    }
+  };
+
   const handleTogglePin = async () => {
     if (!state) return;
     const pinned = await setPopoverPinned(!state.popoverPinned);
@@ -270,6 +291,7 @@ export function App() {
             nowMs={nowMs}
             popKey={popKey}
             onRefresh={() => void handleRefresh()}
+            onTestProvider={(id) => void handleTestProvider(id)}
             onSelectSkin={handleSelectSkin}
             onCycleSkin={handleCycleSkin}
             onToggleSound={handleToggleSound}
@@ -333,6 +355,7 @@ export function App() {
               nowMs={nowMs}
               popKey={popKey}
               onRefresh={() => void handleRefresh()}
+              onTestProvider={(id) => void handleTestProvider(id)}
               onSelectSkin={handleSelectSkin}
               onCycleSkin={handleCycleSkin}
               onToggleSound={handleToggleSound}

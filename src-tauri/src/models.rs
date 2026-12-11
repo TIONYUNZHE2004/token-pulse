@@ -154,6 +154,8 @@ pub struct HistoryPoint {
     pub provider_id: ProviderId,
     pub five_hour_remaining: Option<f64>,
     pub weekly_remaining: Option<f64>,
+    /// Quota group within the provider (e.g. Gemini vs Claude & GPT); None for rows before per-group history.
+    pub group_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

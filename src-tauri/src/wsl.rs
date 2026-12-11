@@ -59,6 +59,7 @@ async fn list_running_wsl_distros() -> Vec<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .kill_on_drop(true)
         .creation_flags(CREATE_NO_WINDOW);
 
     let output = match tokio::time::timeout(Duration::from_secs(4), cmd.output()).await {
@@ -91,11 +92,13 @@ pub async fn run_wsl_exec_as_user(
     if let Some(user) = username {
         cmd.arg("-u").arg(user);
     }
+    // kill_on_drop: a timeout drops the future, which must also end the child process.
     cmd.arg("--exec")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
 
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -128,7 +131,8 @@ pub async fn run_local_silent(program: &str, args: &[&str], stdin_payload: Optio
     cmd.args(args)
         .stdin(if stdin_payload.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
 
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);

@@ -71,6 +71,8 @@ export interface HistoryPoint {
   providerId: ProviderId;
   fiveHourRemaining?: number | null;
   weeklyRemaining?: number | null;
+  /** Quota group within the provider; null for rows recorded before per-group history. */
+  groupId?: string | null;
 }
 
 export interface AppSettings {

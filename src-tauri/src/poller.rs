@@ -8,7 +8,7 @@ use crate::providers::{DiscoveryContext, ProviderAdapter, ProviderError};
 use crate::storage::LocalStorage;
 use crate::wsl::discover_running_wsl_homes;
 use chrono::Utc;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -81,10 +81,12 @@ pub fn format_tray_tooltip(snapshots: &[ProviderQuotaSnapshot]) -> String {
     format!("TokenPulse — {}", parts.join(" · "))
 }
 
+/// Polls every provider, or only `only` when given (the Sources tab "Test" button).
 pub async fn poll_all_providers(
     state: Arc<AppRuntimeState>,
     app: &AppHandle,
     force: bool,
+    only: Option<ProviderId>,
 ) -> Vec<ProviderQuotaSnapshot> {
     let wsl_homes = discover_running_wsl_homes().await;
     let ctx = DiscoveryContext {
@@ -104,6 +106,9 @@ pub async fn poll_all_providers(
     let mut set = JoinSet::new();
     for adapter in adapters {
         let pid = adapter.id();
+        if only.is_some_and(|o| o != pid) {
+            continue;
+        }
         if !force {
             let backoff_map = state.backoffs.lock().unwrap();
             if let Some(b) = backoff_map.get(&pid) {
@@ -182,9 +187,12 @@ pub async fn poll_all_providers(
         });
     }
 
+    // Providers fetched successfully in this run; only these get new history rows.
+    let mut fresh: HashSet<ProviderId> = HashSet::new();
     while let Some(Ok((pid, prev, discovered_sources, result))) = set.join_next().await {
         match result {
             Ok(snap) => {
+                fresh.insert(pid);
                 {
                     let mut backoffs = state.backoffs.lock().unwrap();
                     backoffs.remove(&pid);
@@ -247,7 +255,12 @@ pub async fn poll_all_providers(
 
     let ordered = state.snapshot_ordered().await;
     let _ = state.storage.save_cached_snapshots(&ordered);
-    let _ = state.storage.append_history(&ordered);
+    let fresh_snaps: Vec<ProviderQuotaSnapshot> = ordered
+        .iter()
+        .filter(|s| fresh.contains(&s.provider_id))
+        .cloned()
+        .collect();
+    let _ = state.storage.append_history(&fresh_snaps);
 
     if let Some(tray) = app.tray_by_id("main-tray") {
         let _ = tray.set_tooltip(Some(format_tray_tooltip(&ordered)));
@@ -262,19 +275,19 @@ pub async fn poll_all_providers(
 pub fn spawn_background_poller(state: Arc<AppRuntimeState>, app: AppHandle) {
     let mut rx = state.refresh_tx.subscribe();
     tauri::async_runtime::spawn(async move {
-        let _ = poll_all_providers(state.clone(), &app, true).await;
+        let _ = poll_all_providers(state.clone(), &app, true, None).await;
 
         loop {
             let interval_secs = state.settings.read().await.poll_interval_seconds.max(60);
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(interval_secs)) => {
-                    let _ = poll_all_providers(state.clone(), &app, false).await;
+                    let _ = poll_all_providers(state.clone(), &app, false, None).await;
                 }
                 changed = rx.changed() => {
                     if changed.is_err() {
                         break;
                     }
-                    let _ = poll_all_providers(state.clone(), &app, true).await;
+                    let _ = poll_all_providers(state.clone(), &app, true, None).await;
                 }
             }
         }

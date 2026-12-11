@@ -75,7 +75,7 @@
       Shared CLI / Desktop / Web pool:<br />
       • <strong>Weekly Limit</strong> + reset countdown<br />
       • <strong>5-Hour Limit</strong> + auto tier badge<br /><br />
-      <sub>Source: <code>~/.claude/.credentials.json</code> (picks freshest)</sub>
+      <sub>Source: <code>~/.claude/.credentials.json</code> (picks freshest); account email from <code>~/.claude.json</code></sub>
     </td>
     <td align="center" width="33%" valign="top">
       <br />
@@ -133,7 +133,7 @@ Supply-chain defense is a first-class design requirement of this repository (see
 * **No Blind Dependency Updates:** Dependencies are **intentionally frozen** via `pnpm-lock.yaml` and **never** auto-bumped or auto-merged via bots. Package upgrades happen only manually after diff/maintainer review for verified CVEs or breaking fixes.
 * **Strict Frozen Lockfile in CI:** GitHub Actions runs strict `pnpm install --frozen-lockfile` (zero fallback installs) with `permissions: contents: read` on all builds and PRs (`contents: write` is isolated solely to tagged release uploads).
 * **npm Postinstall Scripts Blocked:** [`pnpm-workspace.yaml`](pnpm-workspace.yaml) blocks all third-party npm lifecycle scripts by default except the explicitly allowlisted `esbuild` bundler.
-* **Strictly Read-Only & Zero Cookie Scraping:** Never modifies `~/.claude/`, `~/.codex/`, or `~/.gemini/`; never rotates CLI OAuth refresh tokens; never scrapes Chromium/Edge DPAPI cookies; installs per-user (`currentUser`, no admin prompt); and auto-redacts emails + local OS usernames in exported Diagnostics.
+* **Strictly Read-Only & Zero Cookie Scraping:** Never modifies `~/.claude/`, `~/.claude.json`, `~/.codex/`, or `~/.gemini/`; never rotates CLI OAuth refresh tokens; never scrapes Chromium/Edge DPAPI cookies; installs per-user (`currentUser`, no admin prompt); and auto-redacts emails + local OS usernames in exported Diagnostics.
 * **Minimal Auditable Network Surface (Self-Audit in 5 Seconds):**
   ```bash
   grep -rn "https\?://" src-tauri/src/ src/
@@ -174,7 +174,7 @@ Supply-chain defense is a first-class design requirement of this repository (see
 
 * **4 Collectible Tactile Skins:** Swap instantly between **`SKNx001 Graphite`**, **`SKNx002 Chroma`**, **`SKNx003 Tokyo Night`**, and **`SKNx004 Stone`** — with optional zero-dependency Web Audio tactile clicks.
 * **Built for Windows 11 + WSL2 Developers:** Discovers Windows native paths (`%USERPROFILE%`, `%LOCALAPPDATA%`) and *only currently running* WSL2 distros (`\\wsl.localhost\<distro>\home\<user>\...`) silently (`CREATE_NO_WINDOW`) without cold-booting stopped VMs.
-* **Quota History:** 30-day SQLite trend chart and a 12-week Mon–Sun usage cadence calendar.
+* **Quota History:** 30-day SQLite trend chart (lowest 5-hour or weekly remaining per hour or day, every quota pool) and a 5-week Mon–Sun usage cadence calendar.
 * **Multi-Monitor DPI Safe:** Dynamically resizes on monitor unplug/DPI changes and rescues off-screen windows back onto your primary display.
 
 ---

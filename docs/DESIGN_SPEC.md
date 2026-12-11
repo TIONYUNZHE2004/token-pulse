@@ -39,5 +39,5 @@ Eliminates repeated clicks into the Windows system tray with three toggleable mo
 ### 2.3 Expanded Dashboard (`src/views/DashboardView.tsx`)
 Container-query responsive (`@container`) layout across 3 tabs:
 1. **Overview:** Tightest Quota and Next Refresh KPI stages + full expanded provider modules showing all sub-pools side by side, each with a status chip (Stale / Sign in / Rate limited / Error) and last-sync age.
-2. **History:** 30-day SQLite remaining-quota area chart + 12-week Mon–Sun usage cadence calendar with date hover readout.
+2. **History:** 30-day SQLite remaining-quota area chart (5-Hour / Weekly toggle, lowest value per bucket across all quota pools) + 5-week Mon–Sun usage cadence calendar with date hover readout.
 3. **Skins & Sources:** 3D isometric skin selector, Desktop Widget & Floating HUD controls (Mode, Glass Opacity, Position Lock, Click-Through Ghost Mode, Reset Position), polling cadence, tactile audio toggle, auto-discovered Windows/WSL2 sources, and privacy-sanitized diagnostics export.

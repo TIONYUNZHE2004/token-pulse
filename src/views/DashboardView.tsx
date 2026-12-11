@@ -52,6 +52,7 @@ interface DashboardViewProps {
   nowMs: number;
   popKey: number;
   onRefresh: () => void;
+  onTestProvider: (providerId: ProviderId) => void;
   onSelectSkin: (skin: SkinId) => void;
   onCycleSkin: () => void;
   onToggleSound: () => void;
@@ -66,6 +67,7 @@ export function DashboardView({
   nowMs,
   popKey,
   onRefresh,
+  onTestProvider,
   onSelectSkin,
   onCycleSkin,
   onToggleSound,
@@ -73,6 +75,7 @@ export function DashboardView({
 }: DashboardViewProps) {
   const [historyRange, setHistoryRange] = useState<'24h' | '7d' | '30d'>('7d');
   const [historyFilter, setHistoryFilter] = useState<'all' | ProviderId>('all');
+  const [historyMetric, setHistoryMetric] = useState<'fiveHour' | 'weekly'>('fiveHour');
   const [maskEmails, setMaskEmails] = useState(false);
   const [copiedDiag, setCopiedDiag] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
@@ -148,16 +151,17 @@ export function DashboardView({
         historyRange === '24h'
           ? dt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
           : dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const val = historyMetric === 'fiveHour' ? pt.fiveHourRemaining : pt.weeklyRemaining;
+      if (typeof val !== 'number') continue;
       const row = bucketMap.get(key) ?? { label, ts };
-      const val = pt.fiveHourRemaining ?? pt.weeklyRemaining;
-      if (typeof val === 'number') {
-        row[pt.providerId] = Math.round(val);
-      }
+      // Lowest value across all quota groups and samples in the bucket: the limit you actually hit.
+      const prev = row[pt.providerId];
+      row[pt.providerId] = Math.round(prev === undefined ? val : Math.min(prev, val));
       bucketMap.set(key, row);
     }
 
     return Array.from(bucketMap.values()).sort((a, b) => a.ts - b.ts);
-  }, [state.history, historyRange, nowMs]);
+  }, [state.history, historyRange, historyMetric, nowMs]);
 
   const handleCopyDiagnostics = async () => {
     const json = await getSanitizedDiagnostics();
@@ -438,7 +442,20 @@ export function DashboardView({
               {/* Sparkline Well */}
               <div className="nb-module rounded-[20px] p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="nb-label">5-Hour Remaining Trend (%)</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="nb-label">
+                      Lowest {historyMetric === 'fiveHour' ? '5-Hour' : 'Weekly'} Remaining (%) per{' '}
+                      {historyRange === '24h' ? 'hour' : 'day'}
+                    </span>
+                    <Rocker
+                      options={[
+                        { value: 'fiveHour', label: '5-Hour' },
+                        { value: 'weekly', label: 'Weekly' },
+                      ]}
+                      value={historyMetric}
+                      onChange={setHistoryMetric}
+                    />
+                  </div>
                   <div className="flex flex-wrap items-center gap-4 text-[12px] font-semibold nb-ink-muted">
                     {(historyFilter === 'all' || historyFilter === 'antigravity') && (
                       <span className="inline-flex items-center gap-1.5">
@@ -505,7 +522,7 @@ export function DashboardView({
                 </div>
               </div>
 
-              {/* Real 12-Week Calendar with Mon-Sun & Month Headers */}
+              {/* 5-Week Calendar (matches 30-day retention) with Mon-Sun & Month Headers */}
               <UsageCadenceCalendar
                 history={state.history}
                 filter={historyFilter}
@@ -741,11 +758,18 @@ export function DashboardView({
                               ? maskEmails
                                 ? '••••••@••••'
                                 : p.accountLabel
-                              : 'Not detected'}
+                              : p.status === 'connected'
+                                ? 'Account not reported by this source'
+                                : 'Not signed in'}
                           </div>
                         </div>
                       </div>
-                      <Keycap wide title="Test source" onClick={onRefresh} disabled={refreshing}>
+                      <Keycap
+                        wide
+                        title={`Re-sync ${p.displayName} only`}
+                        onClick={() => onTestProvider(p.providerId)}
+                        disabled={refreshing}
+                      >
                         <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                         {refreshing ? 'Testing…' : 'Test'}
                       </Keycap>
@@ -797,7 +821,7 @@ export function DashboardView({
                                       [p.providerId]: src.id,
                                     },
                                   });
-                                  onRefresh();
+                                  onTestProvider(p.providerId);
                                 }}
                               >
                                 Use

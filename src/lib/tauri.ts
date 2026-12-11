@@ -1,4 +1,4 @@
-import type { AppSettings, AppStatePayload } from '../types/models';
+import type { AppSettings, AppStatePayload, ProviderId } from '../types/models';
 import { createInitialMockState } from './mockData';
 
 const MOCK_STORAGE_KEY = 'tokenpulse.preview.state.v4';
@@ -71,6 +71,25 @@ export async function refreshAllProviders(): Promise<AppStatePayload> {
       ...p,
       lastSyncedAt: nowIso,
     })),
+  };
+  saveMockState(updated);
+  return updated;
+}
+
+/** Re-syncs a single provider (Sources tab "Test"); the others keep their current data. */
+export async function refreshProvider(providerId: ProviderId): Promise<AppStatePayload> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<AppStatePayload>('refresh_provider', { providerId });
+  }
+  const current = loadMockState();
+  const nowIso = new Date().toISOString();
+  const updated: AppStatePayload = {
+    ...current,
+    lastUpdatedAt: nowIso,
+    providers: current.providers.map((p) =>
+      p.providerId === providerId ? { ...p, lastSyncedAt: nowIso } : p
+    ),
   };
   saveMockState(updated);
   return updated;

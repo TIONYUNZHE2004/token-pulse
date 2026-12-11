@@ -79,6 +79,7 @@ All providers implement a unified Rust trait (`ProviderAdapter` in `src-tauri/sr
   * Windows: `%USERPROFILE%\.claude\.credentials.json` (plus `CLAUDE_CODE_OAUTH_TOKEN`, `TOKENPULSE_CLAUDE_CREDENTIALS`, or optional `TOKENPULSE_CLAUDE_SESSION_KEY` + `TOKENPULSE_CLAUDE_ORG_ID`)
   * Running WSL2: `\\wsl.localhost\<distro>\home\<user>\.claude\.credentials.json`
   * Automatically prioritizes the freshest `.credentials.json` by `expiresAt` descending across Windows and WSL2.
+  * Account label: `oauthAccount.emailAddress` from the sibling `~/.claude.json` (read-only).
 * **Fetch:** `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer <accessToken>` and `anthropic-beta: oauth-2025-04-20`.
 
 ### 3.3 ChatGPT Business Team / Plus / Pro (`ChatGptCodexAdapter` — `src-tauri/src/providers/chatgpt.rs`)

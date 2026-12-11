@@ -165,15 +165,15 @@ export function createInitialMockState(): AppStatePayload {
       {
         providerId: 'chatgpt',
         displayName: 'ChatGPT',
-        planBadge: 'Business Team',
+        planBadge: 'Plus',
         status: 'connected',
         sourceEnv: 'wsl2',
         sourceLabel: 'WSL2 (Ubuntu) · Codex CLI',
-        accountLabel: 'team@company.com',
+        accountLabel: 'you@example.com',
         groups: [
           {
-            id: 'chatgpt-team',
-            title: 'Business Team Subscription',
+            id: 'chatgpt-plan',
+            title: 'ChatGPT Plan',
             weeklyWindow: {
               id: 'chatgpt-weekly',
               label: 'Weekly Limit Remaining',
@@ -213,9 +213,8 @@ export function createInitialMockState(): AppStatePayload {
     history: generateSampleHistory(),
     settings: {
       pollIntervalSeconds: 180,
-      pauseWhenIdle: true,
       notifyLowQuota: true,
-      launchAtLogin: true,
+      launchAtLogin: false,
       skin: 'graphite',
       soundEnabled: false,
       widgetMode: 'desktop',

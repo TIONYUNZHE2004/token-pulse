@@ -10,6 +10,7 @@ import {
   refreshProvider,
   saveSettings,
   setPopoverPinned,
+  subscribeDashboardNavigation,
   subscribeUsageUpdates,
 } from './lib/tauri';
 import type { AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, SkinId, WidgetMode } from './types/models';
@@ -118,9 +119,20 @@ export function App() {
         setState(normalized);
       }
 
-      unlisten = await subscribeUsageUpdates((payload) => {
+      const unlistenUsage = await subscribeUsageUpdates((payload) => {
         if (mounted) setState(payload);
       });
+      const unlistenNav = await subscribeDashboardNavigation((tab) => {
+        if (mounted && (tab === 'overview' || tab === 'history' || tab === 'connections')) {
+          setDashboardTab(tab);
+        }
+      });
+      unlisten = () => {
+        unlistenUsage();
+        unlistenNav();
+      };
+      // The effect may have been cleaned up while we were awaiting; release listeners now.
+      if (!mounted) unlisten();
     })();
 
     const tick = setInterval(() => setNowMs(Date.now()), 30_000);
@@ -192,8 +204,12 @@ export function App() {
   };
 
   const handleSaveSettings = async (settings: AppSettings) => {
-    const saved = await saveSettings(settings);
-    setState((prev) => (prev ? { ...prev, settings: saved } : prev));
+    try {
+      const saved = await saveSettings(settings);
+      setState((prev) => (prev ? { ...prev, settings: saved } : prev));
+    } catch (err) {
+      showToast('Setting Not Saved', err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleSelectSkin = (skin: SkinId) => {
@@ -223,7 +239,7 @@ export function App() {
   const handleOpenDashboard = (tab: DashboardTab = 'overview') => {
     setDashboardTab(tab);
     if (tauri) {
-      void openDashboardWindow();
+      void openDashboardWindow(tab);
     } else {
       setMode('dashboard');
       setPreviewStage('dashboard');

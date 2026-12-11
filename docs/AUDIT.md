@@ -156,3 +156,19 @@ Removed in full: the "Set date" badge, the Next Renewal tile, the Renewals tab, 
 New tests: 5 Rust (redaction, per-group history, hourly minimum, schema upgrade, Claude account email). Total: 11 Rust + 4 TS, all passing.
 
 Still open from the lists above: H1 (launch-at-login, low-quota and pause-when-idle toggles do nothing), M1/M2 (Codex on Windows, needs a real host), M3/D12 (dashboard tab deep-link across windows), M5 (CSP), M8/D10 (hardcoded "Business Team"), M9, D8, D9, D11, L1–L10, and the dev-only `vitest` advisories (L3).
+
+---
+
+# Update — 2026-12-11: toggles, tab links, hardening
+
+| ID | Status | Change |
+| :--- | :--- | :--- |
+| H1 | Fixed | **Launch at login** registers or removes the OS login item when the setting is saved, and re-syncs at startup. Checked with the real app under Xvfb on Linux: `true` created `~/.config/autostart/TokenPulse.desktop`; `false` removed it. Windows uses the same plugin call but a different OS backend (the Run registry key), so it is not tested here. **Low-quota alert** sends one native notification when a window drops below 15%, and re-arms after it recovers (unit-tested; not seen on a real desktop). **Pause when idle** had no control anywhere in the UI, so it was removed. |
+| M3 / D12 | Fixed | `open_dashboard` takes the tab and emits `dashboard:navigate` to the dashboard window, which switches tabs. Typechecked; not clicked in a real app. |
+| M5 | Fixed | Strict production CSP and a separate dev CSP (see SECURITY.md §6). The production policy was tested in Chromium on the built app, across every view: no violations, fonts load, inline styles apply. |
+| M8 / D10 | Fixed | No hardcoded "Business Team" or "Pro": when a source does not report the plan, the badge falls back to the neutral provider default ("Codex" / "Subscription"). |
+| L1 (part) | Fixed | A failed settings save now shows a toast instead of an unhandled rejection. |
+| L3 (part) | Fixed | `vitest` 3 → 5.1.2. `pnpm audit` (dev included): 0 vulnerabilities. |
+| L7 | Fixed | Event listeners are released if the window unmounts before subscribing finishes. |
+
+Still open: M1/M2 (Codex on Windows, needs a real host), M9 (poll interval takes effect only after the current sleep; manual and scheduled polls can overlap), D8 (rounding), D9 (deck/capsule show Google's minimum pool, unlabeled), D11 (preview switcher wraps at ≤1024 px), L2, L4, L5, L6, L8, L10, the CI actions pinned by tag, and the 5 old clippy warnings.

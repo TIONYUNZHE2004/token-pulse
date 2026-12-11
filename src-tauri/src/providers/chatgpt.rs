@@ -169,8 +169,8 @@ pub fn parse_wham_usage_json(
 
     let groups = if weekly_window.is_some() || five_hour_window.is_some() {
         vec![QuotaGroup {
-            id: "chatgpt-team".to_string(),
-            title: "Business Team Subscription".to_string(),
+            id: "chatgpt-plan".to_string(),
+            title: "ChatGPT Plan".to_string(),
             weekly_window,
             five_hour_window,
         }]
@@ -259,14 +259,15 @@ pub fn parse_codex_app_server_stdout(
     Ok(ProviderQuotaSnapshot {
         provider_id: ProviderId::Chatgpt,
         display_name: "ChatGPT".to_string(),
-        plan_badge: "Business Team".to_string(),
+        // The app-server rate-limit reply carries no plan type, so use the neutral default badge.
+        plan_badge: ProviderId::Chatgpt.default_plan_badge().to_string(),
         status: ProviderStatus::Connected,
         source_env: source.environment.clone(),
         source_label: source.label.clone(),
         account_label: source.account_hint.clone(),
         groups: vec![QuotaGroup {
-            id: "chatgpt-team".to_string(),
-            title: "Business Team Subscription".to_string(),
+            id: "chatgpt-plan".to_string(),
+            title: "ChatGPT Plan".to_string(),
             weekly_window,
             five_hour_window,
         }],

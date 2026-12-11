@@ -1,5 +1,6 @@
 use crate::models::{
-    AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, ProviderStatus,
+    seconds_until_iso, AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot,
+    ProviderStatus,
 };
 use crate::providers::chatgpt::ChatGptCodexAdapter;
 use crate::providers::claude::ClaudeAdapter;
@@ -13,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{watch, RwLock};
 use tokio::task::JoinSet;
 
@@ -33,6 +35,71 @@ pub struct AppRuntimeState {
     pub backdrop_mode: String,
     pub refresh_tx: watch::Sender<u64>,
     pub http_client: reqwest::Client,
+    /// Quota windows already announced as low; cleared when they recover.
+    pub low_quota_alerted: Mutex<HashSet<String>>,
+}
+
+/// Matches the "Low quota alert (<15%)" setting and the critical colour in the UI.
+pub const LOW_QUOTA_PERCENT: f64 = 15.0;
+
+pub struct LowQuotaAlert {
+    pub title: String,
+    pub body: String,
+}
+
+fn format_reset(secs: u64) -> String {
+    let (d, h, m) = (secs / 86_400, (secs % 86_400) / 3600, (secs % 3600) / 60);
+    if d > 0 {
+        format!("{d}d {h}h")
+    } else if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{}m", m.max(1))
+    }
+}
+
+/// Returns an alert for each window that has just dropped below `LOW_QUOTA_PERCENT`.
+/// `alerted` remembers announced windows so each drop alerts once; a window is
+/// forgotten when it recovers (e.g. after its reset), so the next drop alerts again.
+/// Only pass snapshots fetched successfully in this poll.
+pub fn collect_low_quota_alerts(
+    fresh: &[ProviderQuotaSnapshot],
+    alerted: &mut HashSet<String>,
+) -> Vec<LowQuotaAlert> {
+    let now = Utc::now();
+    let mut alerts = Vec::new();
+    for snap in fresh.iter().filter(|s| !s.stale) {
+        let multi = snap.groups.len() > 1;
+        for group in &snap.groups {
+            for (kind, window) in [("5-Hour", &group.five_hour_window), ("Weekly", &group.weekly_window)] {
+                let Some(w) = window else { continue };
+                let key = format!("{}:{}:{}", snap.provider_id.as_str(), group.id, w.id);
+                if w.remaining_percent >= LOW_QUOTA_PERCENT {
+                    alerted.remove(&key);
+                    continue;
+                }
+                if !alerted.insert(key) {
+                    continue;
+                }
+                let name = if multi {
+                    format!("{} · {}", snap.display_name, group.title)
+                } else {
+                    snap.display_name.clone()
+                };
+                let reset = w
+                    .resets_at
+                    .as_deref()
+                    .and_then(|iso| seconds_until_iso(iso, now))
+                    .map(|s| format!(" · resets in {}", format_reset(s)))
+                    .unwrap_or_default();
+                alerts.push(LowQuotaAlert {
+                    title: format!("{name}: quota low"),
+                    body: format!("{kind} limit: {:.0}% left{reset}", w.remaining_percent.max(0.0)),
+                });
+            }
+        }
+    }
+    alerts
 }
 
 impl AppRuntimeState {
@@ -262,6 +329,21 @@ pub async fn poll_all_providers(
         .collect();
     let _ = state.storage.append_history(&fresh_snaps);
 
+    if settings.notify_low_quota {
+        let alerts = {
+            let mut alerted = state.low_quota_alerted.lock().unwrap();
+            collect_low_quota_alerts(&fresh_snaps, &mut alerted)
+        };
+        for alert in alerts {
+            let _ = app
+                .notification()
+                .builder()
+                .title(alert.title)
+                .body(alert.body)
+                .show();
+        }
+    }
+
     if let Some(tray) = app.tray_by_id("main-tray") {
         let _ = tray.set_tooltip(Some(format_tray_tooltip(&ordered)));
     }
@@ -292,4 +374,50 @@ pub fn spawn_background_poller(state: Arc<AppRuntimeState>, app: AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{QuotaGroup, QuotaWindow};
+
+    fn claude(five_hour: f64, stale: bool) -> ProviderQuotaSnapshot {
+        let mut s = ProviderQuotaSnapshot::not_configured(ProviderId::Claude, "");
+        s.stale = stale;
+        s.groups = vec![QuotaGroup {
+            id: "claude-pro".into(),
+            title: "Claude Subscription".into(),
+            weekly_window: None,
+            five_hour_window: Some(QuotaWindow {
+                id: "claude_5h".into(),
+                label: "5-Hour Limit Remaining".into(),
+                remaining_percent: five_hour,
+                window_seconds: 18_000,
+                resets_at: None,
+                reset_in_seconds: None,
+            }),
+        }];
+        s
+    }
+
+    #[test]
+    fn alerts_once_per_drop_and_rearms_after_recovery() {
+        let mut alerted = HashSet::new();
+        let first = collect_low_quota_alerts(&[claude(12.0, false)], &mut alerted);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].title, "Claude: quota low");
+        assert_eq!(first[0].body, "5-Hour limit: 12% left");
+        // Still low on the next poll: no repeat.
+        assert!(collect_low_quota_alerts(&[claude(9.0, false)], &mut alerted).is_empty());
+        // Recovers, then drops again: alerts again.
+        assert!(collect_low_quota_alerts(&[claude(80.0, false)], &mut alerted).is_empty());
+        assert_eq!(collect_low_quota_alerts(&[claude(5.0, false)], &mut alerted).len(), 1);
+    }
+
+    #[test]
+    fn ignores_stale_snapshots_and_healthy_windows() {
+        let mut alerted = HashSet::new();
+        assert!(collect_low_quota_alerts(&[claude(3.0, true)], &mut alerted).is_empty());
+        assert!(collect_low_quota_alerts(&[claude(15.0, false)], &mut alerted).is_empty());
+    }
 }

@@ -77,7 +77,6 @@ export interface HistoryPoint {
 
 export interface AppSettings {
   pollIntervalSeconds: number;
-  pauseWhenIdle: boolean;
   notifyLowQuota: boolean;
   launchAtLogin: boolean;
   skin: SkinId;

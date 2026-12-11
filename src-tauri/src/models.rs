@@ -178,7 +178,6 @@ impl Default for WidgetMode {
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub poll_interval_seconds: u64,
-    pub pause_when_idle: bool,
     pub notify_low_quota: bool,
     pub launch_at_login: bool,
     #[serde(default = "default_skin")]
@@ -212,7 +211,6 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             poll_interval_seconds: 180,
-            pause_when_idle: true,
             notify_low_quota: true,
             launch_at_login: false,
             skin: default_skin(),

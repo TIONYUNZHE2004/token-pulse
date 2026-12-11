@@ -115,11 +115,24 @@ export async function setPopoverPinned(pinned: boolean): Promise<boolean> {
   return pinned;
 }
 
-export async function openDashboardWindow(): Promise<void> {
+export async function openDashboardWindow(tab?: string): Promise<void> {
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('open_dashboard');
+    await invoke('open_dashboard', { tab: tab ?? null });
   }
+}
+
+/** Fires in the dashboard window when another window asks it to open a specific tab. */
+export async function subscribeDashboardNavigation(
+  onNavigate: (tab: string) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  return getCurrentWebviewWindow().listen<string>('dashboard:navigate', (event) => {
+    onNavigate(event.payload);
+  });
 }
 
 export async function getSanitizedDiagnostics(): Promise<string> {

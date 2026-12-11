@@ -11,7 +11,7 @@ use crate::poller::{
     format_tray_tooltip, poll_all_providers, spawn_background_poller, AppRuntimeState,
 };
 use crate::storage::LocalStorage;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -335,6 +335,19 @@ async fn refresh_provider(
     Ok(state.build_payload(providers, settings))
 }
 
+/// Registers or removes TokenPulse as a login item so it matches the setting.
+fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    let current = launcher.is_enabled().map_err(|e| e.to_string())?;
+    if enabled && !current {
+        launcher.enable().map_err(|e| e.to_string())?;
+    } else if !enabled && current {
+        launcher.disable().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn save_settings(
     app: AppHandle,
@@ -343,6 +356,10 @@ async fn save_settings(
 ) -> Result<AppSettings, String> {
     settings.widget_opacity = settings.widget_opacity.clamp(30, 100);
     let prev = state.settings.read().await.clone();
+    if prev.launch_at_login != settings.launch_at_login {
+        apply_launch_at_login(&app, settings.launch_at_login)
+            .map_err(|e| format!("Could not change launch at login: {e}"))?;
+    }
     state.storage.save_settings(&settings)?;
     *state.settings.write().await = settings.clone();
 
@@ -373,9 +390,14 @@ fn set_popover_pinned(state: State<'_, Arc<AppRuntimeState>>, pinned: bool) -> b
     *guard
 }
 
+/// Shows the dashboard. `tab` comes from the popover or widget, which live in other
+/// windows, so it is forwarded as an event the dashboard window listens for.
 #[tauri::command]
-fn open_dashboard(app: AppHandle) {
+fn open_dashboard(app: AppHandle, tab: Option<String>) {
     show_dashboard_window(&app);
+    if let Some(tab) = tab {
+        let _ = app.emit_to("dashboard", "dashboard:navigate", tab);
+    }
 }
 
 fn redact_segment_after_marker(input: &str, marker: &str, sep: char) -> String {
@@ -586,6 +608,7 @@ pub fn run() {
                 backdrop_mode,
                 refresh_tx,
                 http_client,
+                low_quota_alerted: Mutex::new(HashSet::new()),
             });
             app.manage(runtime_state.clone());
 
@@ -669,6 +692,9 @@ pub fn run() {
                     }
                 });
             }
+
+            // Keep the OS login item in step with the saved setting.
+            let _ = apply_launch_at_login(app.handle(), initial_settings.launch_at_login);
 
             // Apply initial desktop widget / floating pill state
             apply_widget_settings(app.handle(), &initial_settings);

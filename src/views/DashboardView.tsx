@@ -733,11 +733,11 @@ export function DashboardView({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-3">
-                      <span>Low quota toast (&lt;15%)</span>
+                      <span>Low quota alert (&lt;15%)</span>
                       <TactileSwitch
                         checked={state.settings.notifyLowQuota}
                         onChange={(v) => void onSaveSettings({ ...state.settings, notifyLowQuota: v })}
-                        label="Low quota toast"
+                        label="Low quota alert"
                       />
                     </div>
                   </div>

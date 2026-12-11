@@ -12,8 +12,8 @@ Because of that, **you should not blindly trust prebuilt binaries from this repo
 
 ### 1. Conservative Dependency Freeze (No Blind Updates)
 * **We do NOT blindly chase latest dependency versions or auto-merge automated version bumps.**
-* Dependencies stay pinned via `pnpm-lock.yaml` and are updated only intentionally—for verified security fixes or required compatibility—after reviewing upstream changes and maintainer integrity.
-* CI enforces strict **`pnpm install --frozen-lockfile`** with zero fallback to loose installs.
+* Dependencies stay pinned via `pnpm-lock.yaml` and `src-tauri/Cargo.lock` and are updated only intentionally—for verified security fixes or required compatibility—after reviewing upstream changes and maintainer integrity.
+* CI enforces strict **`pnpm install --frozen-lockfile`** and **`cargo test --locked`** with zero fallback to loose installs.
 
 ### 2. npm Postinstall / Lifecycle Script Blocking
 * [`pnpm-workspace.yaml`](pnpm-workspace.yaml) enforces pnpm v11's build-script blocklist: **all** third-party npm `postinstall` / `install` scripts are blocked by default except the explicitly allowlisted `esbuild` bundler binary.
@@ -48,6 +48,10 @@ grep -rn "https\?://" src-tauri/src/ src/
 * **Sanitized diagnostics export:** One-click diagnostics automatically redacts account emails, hints, and local Windows/WSL2/Linux OS usernames.
 
 ---
+
+### 6. WebView Content Security Policy
+* `src-tauri/tauri.conf.json` sets a strict CSP: scripts only from the app bundle (`script-src 'self'`, plus Tauri's own build-time hashes and nonces), no remote connections (`connect-src` is limited to Tauri IPC), images and fonts only from the bundle or `data:`, and no plugins, `<base>` or form posts.
+* `style-src` allows `'unsafe-inline'` because React renders inline `style` attributes. For the same reason, Tauri's nonce injection is turned off for `style-src` only (`dangerousDisableAssetCspModification: ["style-src"]`). A nonce would make browsers ignore `'unsafe-inline'`.
 
 ## Complete Direct Dependency Inventory
 

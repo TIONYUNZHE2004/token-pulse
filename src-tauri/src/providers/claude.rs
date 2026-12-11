@@ -285,14 +285,17 @@ impl ProviderAdapter for ClaudeAdapter {
                 .text()
                 .await
                 .map_err(|e| ProviderError::Network(e.to_string()))?;
-            return parse_claude_usage_json(&body, "Pro".to_string(), source, all_sources, status.as_u16());
+            // The web usage endpoint does not report the plan, so use the neutral default badge.
+            let badge = ProviderId::Claude.default_plan_badge().to_string();
+            return parse_claude_usage_json(&body, badge, source, all_sources, status.as_u16());
         }
 
         let (access_token, plan_badge) = if source.path_or_endpoint == "env:CLAUDE_CODE_OAUTH_TOKEN"
         {
             let token = std::env::var("CLAUDE_CODE_OAUTH_TOKEN")
                 .map_err(|_| ProviderError::NotConfigured("CLAUDE_CODE_OAUTH_TOKEN missing".into()))?;
-            (token, "Pro".to_string())
+            // A bare env token carries no plan type.
+            (token, ProviderId::Claude.default_plan_badge().to_string())
         } else {
             let creds = read_claude_creds(Path::new(&source.path_or_endpoint)).ok_or_else(|| {
                 ProviderError::AuthExpired("Unable to read Claude .credentials.json".to_string())

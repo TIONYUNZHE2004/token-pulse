@@ -1,7 +1,7 @@
 {
   "name": "token-pulse",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "Local-first Windows 11/10 system tray, desktop HUD, and dashboard monitor for Google AI (Antigravity), Claude, and ChatGPT/Codex subscriptions.",
   "type": "module",

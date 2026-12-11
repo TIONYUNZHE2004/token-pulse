@@ -147,64 +147,6 @@ impl ProviderQuotaSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BillingCycle {
-    Monthly,
-    Annual,
-    Quarterly,
-    CustomDays,
-    OneTime,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LifecycleMode {
-    AutoRenew,
-    FixedExpiry,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SubscriptionStatus {
-    Active,
-    Cancelled,
-    Paused,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubscriptionAlerts {
-    pub enabled: bool,
-    pub alert_days_before: i64,
-    pub desktop_notification: bool,
-    pub last_notified_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubscriptionRecord {
-    pub id: String,
-    pub provider_id: ProviderId,
-    pub plan_name: String,
-    pub account_label: Option<String>,
-    pub status: SubscriptionStatus,
-    pub billing_cycle: BillingCycle,
-    pub custom_cycle_days: Option<u32>,
-    pub lifecycle_mode: LifecycleMode,
-    pub auto_rollover: bool,
-    pub start_date: Option<String>,
-    /// Local calendar date YYYY-MM-DD
-    pub next_renewal_date: Option<String>,
-    /// Optional hard expiry date YYYY-MM-DD
-    pub plan_expiry_date: Option<String>,
-    pub alerts: SubscriptionAlerts,
-    pub manage_url: Option<String>,
-    pub notes: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPoint {
@@ -236,7 +178,6 @@ pub struct AppSettings {
     pub poll_interval_seconds: u64,
     pub pause_when_idle: bool,
     pub notify_low_quota: bool,
-    pub notify_renewals: bool,
     pub launch_at_login: bool,
     #[serde(default = "default_skin")]
     pub skin: String,
@@ -271,7 +212,6 @@ impl Default for AppSettings {
             poll_interval_seconds: 180,
             pause_when_idle: true,
             notify_low_quota: true,
-            notify_renewals: true,
             launch_at_login: false,
             skin: default_skin(),
             sound_enabled: false,
@@ -290,7 +230,6 @@ impl Default for AppSettings {
 #[serde(rename_all = "camelCase")]
 pub struct AppStatePayload {
     pub providers: Vec<ProviderQuotaSnapshot>,
-    pub subscriptions: Vec<SubscriptionRecord>,
     pub history: Vec<HistoryPoint>,
     pub settings: AppSettings,
     pub backdrop_mode: String,

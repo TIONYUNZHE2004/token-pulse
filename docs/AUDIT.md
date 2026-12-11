@@ -94,3 +94,41 @@ There are 13 tests in total, all parser or date-math units. Nothing covers the p
 3. H3 + M3 + M4: settings and state sync between windows (one design change: the backend owns settings and emits on every change, and history is fetched only by the dashboard).
 4. H1: implement or remove the dead toggles and plugins.
 5. M1/M2: verify on a real Windows box with an npm-installed Codex.
+
+---
+
+# Update — 2026-12-11: display audit and date-tracking removal
+
+Method: each view rendered in headless Chromium (browser preview, sample data), including a simulated stale Claude and a signed-out ChatGPT. Every displayed value was traced back to its source in code.
+
+## Removed: renewal / expiry date tracking
+Removed in full: the "Set date" badge, the Next Renewal tile, the Renewals tab, the plan editor drawer, the renewal readouts in the popover and widget footers, the "Renewal & expiry reminders" toggle, and the backend subscription commands, storage, auto-rollover and date math.
+- The opener plugin served only the billing-portal links, so its crate, npm package and `opener:default` capability are gone too.
+- An existing `subscriptions.json` in the app data folder is left on disk and ignored.
+- This closes M6 and M7 above, and part of H1 (the renewal toggle and the per-plan alerts).
+
+## Display bugs fixed in this change
+| # | Was | Now |
+| :--- | :--- | :--- |
+| F1 | Sidebar "Synced …" used the payload build time, so it always said "Just now", even when no provider had synced for hours (`poller.rs:52`). | Shows the newest provider `lastSyncedAt`. |
+| F2 | Stale, signed-out or rate-limited providers showed cached percentages exactly like live data. The only cue was a grey dial. | A status chip (Stale / Sign in / Rate limited / Not set up / Error) in the popover, HUD and dashboard. The dashboard also shows per-provider sync age. Deck and capsule dim the numbers and prefix the tooltip. |
+| F3 | The widget gauge showed "FULL" when the reset time was unknown, even at 40%. | Shows "—". |
+| F4 | The preview taskbar hardcoded "AG 56% · CL 24% · GPT 74%". | Computed from the current state. |
+| F5 | Preview copy still said "Floating Pill". | Uses the current widget names. |
+| F6 | The popover footer said "CLAUDE"; the widget said "CL". The popover showed no plan badge. | Short codes everywhere. The plan badge shows when there is no status chip. |
+
+## Display issues still open
+| # | Issue | Where | Label |
+| :--- | :--- | :--- | :--- |
+| D1 | History stores only the **first** quota group. Google AI's "Claude & GPT" pool is never recorded. | `storage.rs` `append_history` | Fact |
+| D2 | Chart buckets keep the **last** sample per hour/day, not the lowest, so usage peaks disappear. | `DashboardView.tsx` `chartData` | Fact |
+| D3 | "5-Hour Remaining Trend" silently plots the weekly value when 5h is missing. | same | Fact |
+| D4 | The "12-week" cadence calendar has only 30 days of data, so the first ~8 weeks always read "No recorded usage". | `storage.rs` 30-day prune vs `UsageCadenceCalendar.tsx` | Fact |
+| D5 | Claude's "account" line shows `rateLimitTier` from the credentials file, not an account. "Mask" swaps it for an email-shaped mask. | `claude.rs` discovery, Sources tab | Fact (field); its exact format is Inference |
+| D6 | The per-provider "Test" button refreshes **all** providers. | Sources tab | Fact |
+| D7 | The Micro Capsule tells providers apart by dot color only, with no text. | `WidgetView.tsx` capsule | Fact |
+| D8 | Rounding: 99.6% shows "100% · Fully charged"; 0.4% shows "0%" in the empty style. | `QuotaDial.tsx`, `WidgetView.tsx` | Fact |
+| D9 | Deck and capsule show Google AI's minimum across both pools, with no pool label. | `WidgetView.tsx` `summarizeProviderWindows` | Fact |
+| D10 | ChatGPT plan badge/title still hardcoded "Business Team" on the RPC path (= M8). | `chatgpt.rs` | Fact |
+| D11 | The preview mode switcher wraps and overlaps at viewports ≤ 1024 px wide (preview only). | `App.tsx` preview `Rocker` | Fact |
+| D12 | "Open dashboard on tab X" from the popover or widget is ignored (= M3). | `App.tsx` | Fact |

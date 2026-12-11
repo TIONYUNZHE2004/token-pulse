@@ -1,6 +1,5 @@
 use crate::models::{
     AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, ProviderStatus,
-    SubscriptionRecord,
 };
 use crate::providers::chatgpt::ChatGptCodexAdapter;
 use crate::providers::claude::ClaudeAdapter;
@@ -25,7 +24,6 @@ pub struct BackoffState {
 pub struct AppRuntimeState {
     pub storage: LocalStorage,
     pub providers: RwLock<HashMap<ProviderId, ProviderQuotaSnapshot>>,
-    pub subscriptions: RwLock<Vec<SubscriptionRecord>>,
     pub settings: RwLock<AppSettings>,
     pub backoffs: Mutex<HashMap<ProviderId, BackoffState>>,
     pub popover_pinned: Mutex<bool>,
@@ -41,14 +39,12 @@ impl AppRuntimeState {
     pub fn build_payload(
         &self,
         providers_vec: Vec<ProviderQuotaSnapshot>,
-        subs: Vec<SubscriptionRecord>,
         settings: AppSettings,
     ) -> AppStatePayload {
         let history = self.storage.load_history(30);
         let pinned = *self.popover_pinned.lock().unwrap();
         AppStatePayload {
             providers: providers_vec,
-            subscriptions: subs,
             history,
             settings,
             backdrop_mode: self.backdrop_mode.clone(),
@@ -257,8 +253,7 @@ pub async fn poll_all_providers(
         let _ = tray.set_tooltip(Some(format_tray_tooltip(&ordered)));
     }
 
-    let subs = state.subscriptions.read().await.clone();
-    let payload = state.build_payload(ordered.clone(), subs, settings);
+    let payload = state.build_payload(ordered.clone(), settings);
     let _ = app.emit("usage:updated", &payload);
 
     ordered

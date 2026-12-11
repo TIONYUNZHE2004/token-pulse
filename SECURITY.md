@@ -38,7 +38,7 @@ Verify the entire network surface yourself in 5 seconds:
 grep -rn "https\?://" src-tauri/src/ src/
 ```
 
-*(The only other URLs in the codebase are optional clickable billing portal links in `storage.rs` / `mockData.ts` opened only when you click a manage button.)*
+*(There are no other outbound URLs in the codebase.)*
 
 ### 5. Strictly Read-Only Credential & Privacy Rules
 * **Never mutates third-party credentials:** Never writes to `~/.claude/`, `~/.codex/`, or `~/.gemini/`, and never rotates OAuth refresh tokens owned by your CLIs.
@@ -57,14 +57,13 @@ grep -rn "https\?://" src-tauri/src/ src/
 | `tauri` (`tray-icon`, `image-png`) | Native Windows desktop shell, tray icon, and WebView2 IPC |
 | `tauri-plugin-single-instance` | Prevent duplicate app instances |
 | `tauri-plugin-autostart` | Optional launch at Windows login |
-| `tauri-plugin-notification` | Local Windows quota & renewal notifications |
-| `tauri-plugin-opener` | Open billing portal URLs in default browser on click |
+| `tauri-plugin-notification` | Local Windows quota notifications |
 | `tauri-plugin-store` | Tauri store integration |
 | `reqwest` (`json`, `rustls-tls`) | Pure-Rust TLS HTTPS client for the 2 quota endpoints |
 | `rusqlite` (`bundled`) | Local SQLite storage for 30-day quota history |
 | `tokio` | Async runtime for concurrent polling & silent subprocess execution |
 | `serde` / `serde_json` | JSON serialization & IPC payloads |
-| `chrono` | ISO-8601 reset countdowns & local calendar rollover math |
+| `chrono` | ISO-8601 reset countdowns |
 | `dirs` | Standard OS home/config path lookup |
 | `async-trait` / `thiserror` | Provider trait & typed error handling |
 

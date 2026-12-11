@@ -1,8 +1,7 @@
-import type { AppSettings, AppStatePayload, SubscriptionRecord } from '../types/models';
+import type { AppSettings, AppStatePayload } from '../types/models';
 import { createInitialMockState } from './mockData';
-import { advanceDateByCycle, formatLocalDateIso, localMidnight, parseLocalDate } from './subscriptions';
 
-const MOCK_STORAGE_KEY = 'tokenpulse.preview.state.v3';
+const MOCK_STORAGE_KEY = 'tokenpulse.preview.state.v4';
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -77,55 +76,6 @@ export async function refreshAllProviders(): Promise<AppStatePayload> {
   return updated;
 }
 
-export async function saveSubscription(record: SubscriptionRecord): Promise<SubscriptionRecord[]> {
-  if (isTauriRuntime()) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return invoke<SubscriptionRecord[]>('save_subscription', { record });
-  }
-  const current = loadMockState();
-  const stamped: SubscriptionRecord = { ...record, updatedAt: new Date().toISOString() };
-  const exists = current.subscriptions.some((s) => s.id === stamped.id);
-  const subscriptions = exists
-    ? current.subscriptions.map((s) => (s.id === stamped.id ? stamped : s))
-    : [...current.subscriptions, stamped];
-  saveMockState({ ...current, subscriptions });
-  return subscriptions;
-}
-
-export async function deleteSubscription(id: string): Promise<SubscriptionRecord[]> {
-  if (isTauriRuntime()) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return invoke<SubscriptionRecord[]>('delete_subscription', { id });
-  }
-  const current = loadMockState();
-  const subscriptions = current.subscriptions.filter((s) => s.id !== id);
-  saveMockState({ ...current, subscriptions });
-  return subscriptions;
-}
-
-export async function markSubscriptionRenewed(id: string): Promise<SubscriptionRecord[]> {
-  if (isTauriRuntime()) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return invoke<SubscriptionRecord[]>('mark_subscription_renewed', { id });
-  }
-  const current = loadMockState();
-  const today = localMidnight();
-  const subscriptions = current.subscriptions.map((sub) => {
-    if (sub.id !== id) return sub;
-    const base = sub.nextRenewalDate ? parseLocalDate(sub.nextRenewalDate) ?? today : today;
-    const anchor = base < today ? today : base;
-    const next = advanceDateByCycle(anchor, sub.billingCycle, sub.customCycleDays);
-    if (!next) return sub;
-    return {
-      ...sub,
-      nextRenewalDate: formatLocalDateIso(next),
-      updatedAt: new Date().toISOString(),
-    };
-  });
-  saveMockState({ ...current, subscriptions });
-  return subscriptions;
-}
-
 export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
@@ -171,15 +121,6 @@ export async function getSanitizedDiagnostics(): Promise<string> {
     null,
     2
   );
-}
-
-export async function openExternalUrl(url: string): Promise<void> {
-  if (isTauriRuntime()) {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(url);
-    return;
-  }
-  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 export async function subscribeUsageUpdates(

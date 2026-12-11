@@ -1,14 +1,7 @@
 import type { AppStatePayload, HistoryPoint } from '../types/models';
-import { formatLocalDateIso } from './subscriptions';
 
 function isoOffsetFromNow(secondsOffset: number): string {
   return new Date(Date.now() + secondsOffset * 1000).toISOString();
-}
-
-function localDateDaysFromNow(daysOffset: number): string {
-  const dt = new Date();
-  dt.setDate(dt.getDate() + daysOffset);
-  return formatLocalDateIso(dt);
 }
 
 function generateSampleHistory(): HistoryPoint[] {
@@ -217,86 +210,11 @@ export function createInitialMockState(): AppStatePayload {
         ],
       },
     ],
-    subscriptions: [
-      {
-        id: 'sub-antigravity-pro',
-        providerId: 'antigravity',
-        planName: 'Google AI',
-        accountLabel: 'Antigravity (Plus / Pro / Ultra)',
-        status: 'active',
-        billingCycle: 'monthly',
-        customCycleDays: null,
-        lifecycleMode: 'auto_renew',
-        autoRollover: true,
-        startDate: '2026-01-18',
-        nextRenewalDate: localDateDaysFromNow(12),
-        planExpiryDate: null,
-        alerts: {
-          enabled: true,
-          alertDaysBefore: 7,
-          desktopNotification: true,
-          lastNotifiedAt: null,
-        },
-        manageUrl: 'https://one.google.com/settings',
-        notes: 'Includes Gemini + Claude & GPT model pools inside Antigravity',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      {
-        id: 'sub-claude-pro',
-        providerId: 'claude',
-        planName: 'Claude Pro',
-        accountLabel: 'Personal',
-        status: 'active',
-        billingCycle: 'monthly',
-        customCycleDays: null,
-        lifecycleMode: 'auto_renew',
-        autoRollover: true,
-        startDate: '2026-02-09',
-        nextRenewalDate: localDateDaysFromNow(3),
-        planExpiryDate: null,
-        alerts: {
-          enabled: true,
-          alertDaysBefore: 7,
-          desktopNotification: true,
-          lastNotifiedAt: null,
-        },
-        manageUrl: 'https://claude.ai/settings/billing',
-        notes: 'Shared across Web, Claude Desktop, and Claude Code',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      {
-        id: 'sub-chatgpt-team',
-        providerId: 'chatgpt',
-        planName: 'ChatGPT Business Team',
-        accountLabel: 'Team Workspace',
-        status: 'active',
-        billingCycle: 'monthly',
-        customCycleDays: null,
-        lifecycleMode: 'auto_renew',
-        autoRollover: true,
-        startDate: '2026-03-27',
-        nextRenewalDate: localDateDaysFromNow(21),
-        planExpiryDate: localDateDaysFromNow(145),
-        alerts: {
-          enabled: true,
-          alertDaysBefore: 7,
-          desktopNotification: true,
-          lastNotifiedAt: null,
-        },
-        manageUrl: 'https://chatgpt.com/#settings/Subscription',
-        notes: 'Business Team workspace subscription',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-    ],
     history: generateSampleHistory(),
     settings: {
       pollIntervalSeconds: 180,
       pauseWhenIdle: true,
       notifyLowQuota: true,
-      notifyRenewals: true,
       launchAtLogin: true,
       skin: 'graphite',
       soundEnabled: false,

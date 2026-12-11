@@ -1,11 +1,7 @@
 import {
   Activity,
-  AlertTriangle,
-  CalendarClock,
   Check,
   Copy,
-  CreditCard,
-  ExternalLink,
   Eye,
   EyeOff,
   Info,
@@ -13,7 +9,6 @@ import {
   Minus,
   Palette,
   Plug,
-  Plus,
   RefreshCw,
   Square,
   Terminal,
@@ -41,22 +36,13 @@ import {
 } from '../components/NotBoringPrimitives';
 import { PROVIDER_META, ProviderIcon, Wordmark } from '../components/ProviderIcon';
 import { QuotaTile } from '../components/QuotaDial';
-import { RenewalBadge } from '../components/RenewalBadge';
-import { SubscriptionDrawer } from '../components/SubscriptionDrawer';
+import { latestProviderSync, StatusChip } from '../components/StatusChip';
 import { UsageCadenceCalendar } from '../components/UsageCadenceCalendar';
 import { computeSecondsRemaining, formatDurationCompact, formatRelativeAge } from '../lib/pacing';
-import { computeSubscriptionState, formatShortCalendarDate } from '../lib/subscriptions';
-import { getSanitizedDiagnostics, isTauriRuntime, openExternalUrl } from '../lib/tauri';
-import type {
-  AppSettings,
-  AppStatePayload,
-  ComputedSubscriptionState,
-  ProviderId,
-  SkinId,
-  SubscriptionRecord,
-} from '../types/models';
+import { getSanitizedDiagnostics, isTauriRuntime } from '../lib/tauri';
+import type { AppSettings, AppStatePayload, ProviderId, SkinId } from '../types/models';
 
-export type DashboardTab = 'overview' | 'subscriptions' | 'history' | 'connections';
+export type DashboardTab = 'overview' | 'history' | 'connections';
 
 interface DashboardViewProps {
   state: AppStatePayload;
@@ -69,9 +55,6 @@ interface DashboardViewProps {
   onSelectSkin: (skin: SkinId) => void;
   onCycleSkin: () => void;
   onToggleSound: () => void;
-  onSaveSubscription: (record: SubscriptionRecord) => Promise<void>;
-  onDeleteSubscription: (id: string) => Promise<void>;
-  onMarkRenewed: (id: string) => Promise<void>;
   onSaveSettings: (settings: AppSettings) => Promise<void>;
 }
 
@@ -86,13 +69,8 @@ export function DashboardView({
   onSelectSkin,
   onCycleSkin,
   onToggleSound,
-  onSaveSubscription,
-  onDeleteSubscription,
-  onMarkRenewed,
   onSaveSettings,
 }: DashboardViewProps) {
-  const [editingSub, setEditingSub] = useState<SubscriptionRecord | null>(null);
-  const [isAddingSub, setIsAddingSub] = useState(false);
   const [historyRange, setHistoryRange] = useState<'24h' | '7d' | '30d'>('7d');
   const [historyFilter, setHistoryFilter] = useState<'all' | ProviderId>('all');
   const [maskEmails, setMaskEmails] = useState(false);
@@ -104,43 +82,6 @@ export function DashboardView({
   }, [activeTab]);
 
   const activeSkinMeta = SKINS.find((s) => s.id === state.settings.skin) ?? SKINS[0];
-
-  const computedSubs = useMemo(
-    () => state.subscriptions.map((rec) => computeSubscriptionState(rec, new Date(nowMs))),
-    [state.subscriptions, nowMs]
-  );
-
-  const activeComputedSubs = useMemo(
-    () => computedSubs.filter((c) => c.record.status === 'active'),
-    [computedSubs]
-  );
-
-  const subsByProvider = useMemo(() => {
-    const map = new Map<ProviderId, ComputedSubscriptionState>();
-    for (const c of activeComputedSubs) {
-      const existing = map.get(c.record.providerId);
-      if (
-        !existing ||
-        (c.daysRemaining !== null &&
-          (existing.daysRemaining === null || c.daysRemaining < existing.daysRemaining))
-      ) {
-        map.set(c.record.providerId, c);
-      }
-    }
-    return map;
-  }, [activeComputedSubs]);
-
-  const urgentSubs = useMemo(
-    () =>
-      activeComputedSubs.filter(
-        (c) =>
-          c.urgency === 'urgent' ||
-          c.urgency === 'due_today' ||
-          c.urgency === 'upcoming' ||
-          c.urgency === 'expired'
-      ),
-    [activeComputedSubs]
-  );
 
   const lowestRemaining = useMemo(() => {
     let lowest: { provider: string; label: string; remaining: number } | null = null;
@@ -177,13 +118,6 @@ export function DashboardView({
     }
     return best;
   }, [state.providers, nowMs]);
-
-  const nextRenewal = useMemo(() => {
-    const sorted = [...activeComputedSubs]
-      .filter((c) => c.daysRemaining !== null)
-      .sort((a, b) => (a.daysRemaining ?? 9999) - (b.daysRemaining ?? 9999));
-    return sorted[0] ?? null;
-  }, [activeComputedSubs]);
 
   const hasConnectionIssue = state.providers.some(
     (p) => p.status === 'auth_expired' || p.status === 'not_configured' || p.status === 'error'
@@ -241,35 +175,6 @@ export function DashboardView({
     if (action === 'close') await win.close();
   };
 
-  const openNewSubscriptionDrawer = () => {
-    const nowIso = new Date().toISOString();
-    setIsAddingSub(true);
-    setEditingSub({
-      id: `sub-${Date.now()}`,
-      providerId: 'claude',
-      planName: 'New Subscription',
-      accountLabel: null,
-      status: 'active',
-      billingCycle: 'monthly',
-      customCycleDays: null,
-      lifecycleMode: 'auto_renew',
-      autoRollover: true,
-      startDate: null,
-      nextRenewalDate: null,
-      planExpiryDate: null,
-      alerts: {
-        enabled: true,
-        alertDaysBefore: 7,
-        desktopNotification: true,
-        lastNotifiedAt: null,
-      },
-      manageUrl: null,
-      notes: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-  };
-
   const navOptions: { value: DashboardTab; label: React.ReactNode; badge?: string | null }[] = [
     {
       value: 'overview',
@@ -279,20 +184,6 @@ export function DashboardView({
           Overview
         </span>
       ),
-    },
-    {
-      value: 'subscriptions',
-      label: (
-        <span className="inline-flex items-center gap-2.5">
-          <CreditCard className="w-4 h-4 shrink-0" />
-          Renewals
-        </span>
-      ),
-      badge: urgentSubs.some((u) => u.urgency === 'expired')
-        ? 'var(--nb-vermilion)'
-        : urgentSubs.length > 0
-          ? 'var(--nb-ring-warn)'
-          : null,
     },
     {
       value: 'history',
@@ -387,7 +278,7 @@ export function DashboardView({
               <span>{activeSkinMeta.sku}</span>
             </div>
             <div className="font-mono text-[11px] nb-ink-muted tabular-nums">
-              Synced {formatRelativeAge(state.lastUpdatedAt, nowMs)}
+              Synced {formatRelativeAge(latestProviderSync(state.providers), nowMs)}
             </div>
           </div>
         </aside>
@@ -409,8 +300,8 @@ export function DashboardView({
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <>
-              {/* 3 Responsive Big-Number Bento Tiles */}
-              <div className="grid grid-cols-1 @[480px]:grid-cols-3 gap-3.5">
+              {/* Responsive Big-Number Bento Tiles */}
+              <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-3.5">
                 <Interactive3DStage>
                   <div className="nb-module rounded-[18px] p-4 h-full">
                     <div className="nb-label">Lowest Remaining</div>
@@ -441,38 +332,11 @@ export function DashboardView({
                   </div>
                 </Interactive3DStage>
 
-                <Interactive3DStage
-                  onClick={() => onTabChange('subscriptions')}
-                  className="cursor-pointer"
-                >
-                  <div className="nb-module rounded-[18px] p-4 h-full">
-                    <div className="nb-label">Next Renewal</div>
-                    <div
-                      className="mt-2 text-[38px] @[620px]:text-[44px] nb-hero-digit tabular-nums whitespace-nowrap"
-                      style={{
-                        color:
-                          nextRenewal?.urgency === 'urgent' || nextRenewal?.urgency === 'expired'
-                            ? 'var(--nb-vermilion)'
-                            : undefined,
-                      }}
-                    >
-                      {nextRenewal?.daysRemaining !== null && nextRenewal?.daysRemaining !== undefined
-                        ? `${nextRenewal.daysRemaining}D`
-                        : '--'}
-                    </div>
-                    <div className="mt-1.5 text-[12.5px] font-semibold nb-ink-muted leading-snug">
-                      {nextRenewal
-                        ? `${nextRenewal.record.planName} · ${formatShortCalendarDate(nextRenewal.effectiveDate)}`
-                        : 'Set renewal dates'}
-                    </div>
-                  </div>
-                </Interactive3DStage>
               </div>
 
               {/* Subscription Modules */}
               <div className="space-y-5">
                 {state.providers.map((provider, idx) => {
-                  const subState = subsByProvider.get(provider.providerId);
                   const multi = provider.groups.length > 1;
 
                   return (
@@ -492,10 +356,14 @@ export function DashboardView({
                           </span>
                         </div>
 
-                        <RenewalBadge
-                          computed={subState}
-                          onClick={() => onTabChange('subscriptions')}
-                        />
+                        <div className="flex items-center gap-2 shrink-0">
+                          <StatusChip provider={provider} />
+                          <span className="font-mono text-[11px] nb-ink-subtle whitespace-nowrap">
+                            {provider.lastSyncedAt
+                              ? `Synced ${formatRelativeAge(provider.lastSyncedAt, nowMs)}`
+                              : 'Never synced'}
+                          </span>
+                        </div>
                       </div>
 
                       {provider.groups.length > 0 ? (
@@ -530,176 +398,6 @@ export function DashboardView({
                         </div>
                       )}
                     </section>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {/* TAB 2: RENEWALS & EXPIRY */}
-          {activeTab === 'subscriptions' && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h1 className="font-display text-[28px] font-extrabold tracking-tight nb-ink">
-                  RENEWALS &amp; EXPIRY
-                </h1>
-                <Keycap wide accent title="Add Plan" onClick={openNewSubscriptionDrawer}>
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Plan
-                </Keycap>
-              </div>
-
-              <div className="grid grid-cols-1 @[480px]:grid-cols-3 gap-3.5">
-                <div className="nb-module rounded-[18px] p-4">
-                  <div className="nb-label">Active Plans</div>
-                  <div className="mt-1.5 text-[40px] nb-hero-digit tabular-nums">
-                    {activeComputedSubs.length}
-                  </div>
-                </div>
-                <div className="nb-module rounded-[18px] p-4">
-                  <div className="nb-label">Soonest Date</div>
-                  <div className="mt-1.5 text-[40px] nb-hero-digit tabular-nums">
-                    {nextRenewal?.daysRemaining !== null && nextRenewal?.daysRemaining !== undefined
-                      ? `${nextRenewal.daysRemaining}D`
-                      : '--'}
-                  </div>
-                </div>
-                <div className="nb-module rounded-[18px] p-4">
-                  <div className="nb-label">Alerts Due</div>
-                  <div
-                    className="mt-1.5 text-[40px] nb-hero-digit tabular-nums"
-                    style={{ color: urgentSubs.length > 0 ? 'var(--nb-vermilion)' : undefined }}
-                  >
-                    {urgentSubs.length}
-                  </div>
-                </div>
-              </div>
-
-              {urgentSubs.length > 0 && (
-                <div
-                  className="nb-module rounded-[18px] p-4 flex flex-wrap items-center justify-between gap-3"
-                  style={{ borderColor: 'var(--nb-vermilion)' }}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <AlertTriangle
-                      className="w-5 h-5 shrink-0"
-                      style={{ color: 'var(--nb-vermilion)' }}
-                    />
-                    <div className="text-[13.5px] font-semibold nb-ink leading-snug">
-                      {urgentSubs[0].record.planName} {urgentSubs[0].shortLabel.toLowerCase()} ·{' '}
-                      <span className="nb-ink-muted">
-                        {formatShortCalendarDate(urgentSubs[0].effectiveDate)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Keycap
-                      wide
-                      accent
-                      title="Mark Renewed"
-                      onClick={() => void onMarkRenewed(urgentSubs[0].record.id)}
-                    >
-                      Mark Renewed
-                    </Keycap>
-                    <Keycap
-                      wide
-                      title="Edit"
-                      onClick={() => {
-                        setIsAddingSub(false);
-                        setEditingSub(urgentSubs[0].record);
-                      }}
-                    >
-                      Edit
-                    </Keycap>
-                  </div>
-                </div>
-              )}
-
-              {/* Zero-Overlap Responsive Subscription Ledger */}
-              <div className="space-y-3">
-                {computedSubs.map((item) => {
-                  const rec = item.record;
-                  return (
-                    <div
-                      key={rec.id}
-                      className="nb-module rounded-[18px] p-4 space-y-3"
-                    >
-                      {/* Row 1: Identity + Countdown Badge */}
-                      <div className="flex flex-wrap items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <ProviderIcon providerId={rec.providerId} size="md" />
-                          <div className="min-w-0">
-                            <div className="text-[15px] font-extrabold nb-ink leading-tight">
-                              {rec.planName}
-                            </div>
-                            {rec.accountLabel && (
-                              <div className="text-[12px] nb-ink-subtle mt-0.5">
-                                {rec.accountLabel}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <RenewalBadge
-                          computed={item}
-                          onClick={() => {
-                            setIsAddingSub(false);
-                            setEditingSub(rec);
-                          }}
-                        />
-                      </div>
-
-                      {/* Row 2: Dates + Action Controls (clean horizontal bar, wraps gracefully) */}
-                      <div
-                        className="pt-3 flex flex-wrap items-center justify-between gap-3"
-                        style={{ borderTop: '1px solid var(--nb-stroke-divider)' }}
-                      >
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] nb-ink-muted tabular-nums">
-                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                            <CalendarClock className="w-3.5 h-3.5 shrink-0" />
-                            Renewal: <strong className="nb-ink">{formatShortCalendarDate(rec.nextRenewalDate)}</strong>
-                          </span>
-                          {rec.planExpiryDate && (
-                            <span
-                              className="whitespace-nowrap font-semibold"
-                              style={{ color: 'var(--nb-ring-warn)' }}
-                            >
-                              Expiry: {formatShortCalendarDate(rec.planExpiryDate)}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <div className="flex items-center gap-2 mr-1">
-                            <span className="nb-label">Auto</span>
-                            <TactileSwitch
-                              checked={rec.autoRollover}
-                              onChange={(v) => void onSaveSubscription({ ...rec, autoRollover: v })}
-                              label="Auto-rollover"
-                            />
-                          </div>
-
-                          {rec.manageUrl && (
-                            <Keycap
-                              title="Open subscription portal"
-                              onClick={() => void openExternalUrl(rec.manageUrl!)}
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </Keycap>
-                          )}
-                          <Keycap
-                            wide
-                            title="Edit plan"
-                            onClick={() => {
-                              setIsAddingSub(false);
-                              setEditingSub(rec);
-                            }}
-                          >
-                            Edit
-                          </Keycap>
-                        </div>
-                      </div>
-                    </div>
                   );
                 })}
               </div>
@@ -1025,14 +723,6 @@ export function DashboardView({
                         label="Low quota toast"
                       />
                     </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span>Renewal &amp; expiry reminders</span>
-                      <TactileSwitch
-                        checked={state.settings.notifyRenewals}
-                        onChange={(v) => void onSaveSettings({ ...state.settings, notifyRenewals: v })}
-                        label="Renewal reminders"
-                      />
-                    </div>
                   </div>
                 </div>
               </div>
@@ -1128,14 +818,6 @@ export function DashboardView({
           )}
         </main>
       </div>
-
-      <SubscriptionDrawer
-        record={editingSub}
-        isNew={isAddingSub}
-        onClose={() => setEditingSub(null)}
-        onSave={onSaveSubscription}
-        onDelete={onDeleteSubscription}
-      />
     </div>
   );
 }

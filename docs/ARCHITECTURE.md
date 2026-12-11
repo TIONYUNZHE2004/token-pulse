@@ -2,7 +2,7 @@
 
 **TokenPulse** is a local-first, zero-telemetry **Tauri v2** desktop application (Rust backend + React 19 / TypeScript / Tailwind CSS v4 frontend) built for **Windows 11/10 + WSL2** workflows.
 
-It monitors live rolling quotas and reset countdowns across **Google AI Pro (Antigravity CLI `agy`)**, **Claude Pro / Max**, and **ChatGPT Business Team / Plus / Pro**, paired with a local **Subscription Renewal & Expiry Manager**.
+It monitors live rolling quotas and reset countdowns across **Google AI Pro (Antigravity CLI `agy`)**, **Claude Pro / Max**, and **ChatGPT Business Team / Plus / Pro**.
 
 ---
 
@@ -13,7 +13,7 @@ flowchart TB
     subgraph Windows["Windows 11 / 10 Host (Tauri v2 Rust Core)"]
         Tray["System Tray Icon + Hover Tooltip + Context Menu"]
         Poller["Async Tokio Poller (1-10m cadence + per-provider backoff)"]
-        Store["Local Storage: JSON settings/subscriptions/cache + rusqlite (30d history)"]
+        Store["Local Storage: JSON settings/cache + rusqlite (30d history)"]
 
         subgraph Adapters["Provider Adapters (Read-Only Trait)"]
             Google["GoogleGeminiAdapter (agy CLI)"]
@@ -120,12 +120,12 @@ token-monitor/
 │   ├── App.tsx                      # Native multi-window router + Browser Preview Studio
 │   ├── styles/tokens.css            # 4 tactile skins + translucent widget glass tokens
 │   ├── types/models.ts              # Shared TypeScript data models
-│   ├── lib/                         # Tauri IPC, mock preview data, pacing, renewals, Web Audio clicks
-│   ├── components/                  # NotBoringPrimitives, ProviderIcon, QuotaDial, RenewalBadge, Calendar, Drawer
+│   ├── lib/                         # Tauri IPC, mock preview data, pacing, Web Audio clicks
+│   ├── components/                  # NotBoringPrimitives, ProviderIcon, QuotaDial, StatusChip, Calendar
 │   └── views/
 │       ├── PopoverView.tsx          # Tray flyout
 │       ├── WidgetView.tsx           # Desktop HUD, Dual-Bar Deck, and Micro Capsule
-│       └── DashboardView.tsx        # Overview, Renewals, History, Skins & Sources
+│       └── DashboardView.tsx        # Overview, History, Skins & Sources
 └── src-tauri/
     ├── Cargo.toml
     ├── tauri.conf.json

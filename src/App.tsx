@@ -3,23 +3,39 @@ import { Rocker, SKINS, ToastCapsule } from './components/NotBoringPrimitives';
 import { TokenPulseLogo } from './components/ProviderIcon';
 import { playSkinPop, playSwitchDetent, playSyncChime, setSoundEnabled } from './lib/sounds';
 import {
-  deleteSubscription,
   getAppState,
   isTauriRuntime,
-  markSubscriptionRenewed,
   openDashboardWindow,
   refreshAllProviders,
   saveSettings,
-  saveSubscription,
   setPopoverPinned,
   subscribeUsageUpdates,
 } from './lib/tauri';
-import type { AppSettings, AppStatePayload, SkinId, SubscriptionRecord, WidgetMode } from './types/models';
+import type { AppSettings, AppStatePayload, ProviderQuotaSnapshot, SkinId, WidgetMode } from './types/models';
 import { DashboardView, type DashboardTab } from './views/DashboardView';
 import { PopoverView } from './views/PopoverView';
 import { WidgetView } from './views/WidgetView';
 
 type WindowMode = 'popover' | 'dashboard' | 'widget';
+
+const PROVIDER_CODE: Record<ProviderQuotaSnapshot['providerId'], string> = {
+  antigravity: 'AG',
+  claude: 'CL',
+  chatgpt: 'GPT',
+};
+
+/** Lowest remaining % per provider, e.g. "AG 56% · CL 24% · GPT --". */
+function summarizeLowest(providers: ProviderQuotaSnapshot[]): string {
+  return providers
+    .map((p) => {
+      const values = p.groups.flatMap((g) =>
+        [g.fiveHourWindow, g.weeklyWindow].flatMap((w) => (w ? [w.remainingPercent] : []))
+      );
+      const pct = values.length ? `${Math.round(Math.min(...values))}%` : '--';
+      return `${PROVIDER_CODE[p.providerId]} ${pct}`;
+    })
+    .join(' · ');
+}
 type PreviewStageMode = 'popover' | 'desktop' | 'deck' | 'capsule' | 'dashboard';
 
 function resolveInitialMode(): WindowMode {
@@ -183,26 +199,6 @@ export function App() {
     showToast(next ? 'Tactile Sounds On' : 'Tactile Sounds Muted');
   };
 
-  const handleSaveSubscription = async (record: SubscriptionRecord) => {
-    const subscriptions = await saveSubscription(record);
-    setState((prev) => (prev ? { ...prev, subscriptions } : prev));
-    playSyncChime();
-    showToast('Plan Saved', record.planName);
-  };
-
-  const handleDeleteSubscription = async (id: string) => {
-    const subscriptions = await deleteSubscription(id);
-    setState((prev) => (prev ? { ...prev, subscriptions } : prev));
-    showToast('Plan Removed');
-  };
-
-  const handleMarkRenewed = async (id: string) => {
-    const subscriptions = await markSubscriptionRenewed(id);
-    setState((prev) => (prev ? { ...prev, subscriptions } : prev));
-    playSyncChime();
-    showToast('Marked Renewed', 'Next billing cycle scheduled');
-  };
-
   const handleOpenDashboard = (tab: DashboardTab = 'overview') => {
     setDashboardTab(tab);
     if (tauri) {
@@ -277,9 +273,6 @@ export function App() {
             onSelectSkin={handleSelectSkin}
             onCycleSkin={handleCycleSkin}
             onToggleSound={handleToggleSound}
-            onSaveSubscription={handleSaveSubscription}
-            onDeleteSubscription={handleDeleteSubscription}
-            onMarkRenewed={handleMarkRenewed}
             onSaveSettings={handleSaveSettings}
           />
         )}
@@ -343,9 +336,6 @@ export function App() {
               onSelectSkin={handleSelectSkin}
               onCycleSkin={handleCycleSkin}
               onToggleSound={handleToggleSound}
-              onSaveSubscription={handleSaveSubscription}
-              onDeleteSubscription={handleDeleteSubscription}
-              onMarkRenewed={handleMarkRenewed}
               onSaveSettings={handleSaveSettings}
             />
           </div>
@@ -371,8 +361,8 @@ export function App() {
                   state.settings.skin === 'chroma' ? 'text-zinc-600' : 'text-zinc-300/80'
                 }`}
               >
-                Try swapping skins, switching between the translucent Desktop HUD and compact
-                Floating Pill, or opening the full Dashboard.
+                Try swapping skins, switching between the Desktop HUD, Dual-Bar Deck and Micro
+                Capsule widgets, or opening the full Dashboard.
               </p>
             </div>
 
@@ -456,7 +446,7 @@ export function App() {
                 setPreviewTrayOpen((v) => !v);
               }
             }}
-            title="!TokenPulse — Google AI 56% · Claude 24% · ChatGPT 74%"
+            title={`!TokenPulse — ${summarizeLowest(state.providers)}`}
             className={`h-8 px-2.5 rounded-[8px] inline-flex items-center gap-2 transition-colors cursor-pointer ${
               previewStage === 'popover' && previewTrayOpen
                 ? 'bg-white/[0.14] text-white'
@@ -465,7 +455,7 @@ export function App() {
           >
             <TokenPulseLogo className="w-4 h-4" />
             <span className="font-mono text-[11px] font-bold tabular-nums hidden sm:inline">
-              AG 56% · CL 24% · GPT 74%
+              {summarizeLowest(state.providers)}
             </span>
           </button>
           <div className="text-right text-[11px] text-zinc-300 leading-tight tabular-nums pl-2 border-l border-white/[0.08]">

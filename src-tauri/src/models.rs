@@ -238,8 +238,34 @@ pub struct AppStatePayload {
     pub is_sample_data: bool,
 }
 
+/// Remaining-% for display: rounded down so it never overstates what is left, except that a
+/// sliver above zero shows as 1 (0.4 -> 1). Mirrors `displayPercent` in `src/lib/pacing.ts`.
+pub fn display_percent(raw: f64) -> u8 {
+    let p = raw.clamp(0.0, 100.0);
+    if p > 0.0 && p < 1.0 {
+        1
+    } else {
+        p.floor() as u8
+    }
+}
+
 pub fn seconds_until_iso(iso: &str, now: DateTime<Utc>) -> Option<u64> {
     let dt = DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&Utc);
     let diff = dt.signed_duration_since(now).num_seconds();
     Some(diff.max(0) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_percent;
+
+    #[test]
+    fn display_percent_rounds_down_but_keeps_slivers_visible() {
+        assert_eq!(display_percent(99.6), 99);
+        assert_eq!(display_percent(100.0), 100);
+        assert_eq!(display_percent(0.4), 1);
+        assert_eq!(display_percent(0.0), 0);
+        assert_eq!(display_percent(66.895), 66);
+        assert_eq!(display_percent(14.6), 14);
+    }
 }

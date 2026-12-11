@@ -36,7 +36,7 @@ export function PopoverView({
     for (const p of state.providers) {
       for (const g of p.groups) {
         for (const w of [g.fiveHourWindow, g.weeklyWindow]) {
-          if (!w || Math.round(w.remainingPercent) >= 100) continue;
+          if (!w || w.remainingPercent >= 100) continue;
           const secs = computeSecondsRemaining(w, nowMs);
           if (secs !== null && (!best || secs < best.secs)) {
             best = { label: p.providerId === 'antigravity' ? 'AG' : p.providerId === 'claude' ? 'CL' : 'GPT', secs };

@@ -172,3 +172,16 @@ Still open from the lists above: H1 (launch-at-login, low-quota and pause-when-i
 | L7 | Fixed | Event listeners are released if the window unmounts before subscribing finishes. |
 
 Still open: M1/M2 (Codex on Windows, needs a real host), M9 (poll interval takes effect only after the current sleep; manual and scheduled polls can overlap), D8 (rounding), D9 (deck/capsule show Google's minimum pool, unlabeled), D11 (preview switcher wraps at ≤1024 px), L2, L4, L5, L6, L8, L10, the CI actions pinned by tag, and the 5 old clippy warnings.
+
+---
+
+# Update — 2026-12-11: remaining display and polling fixes
+
+| ID | Status | Change |
+| :--- | :--- | :--- |
+| M9 | Fixed | Changing the poll interval re-times the pending poll at once (the deadline is computed from the last poll). A poll lock stops polls overlapping: scheduled polls skip their turn when one is running; manual, tray and Test refreshes wait. |
+| D8 | Fixed | One display rule in TS (`displayPercent`) and Rust (`display_percent`): round **down**, so 99.6% shows 99% (not "100% · Fully charged") and 14.6% shows 14%, matching the "<15%" alert. A sliver above 0 shows 1%. Colours and "full"/"empty" states use the exact value. Unit-tested on both sides. |
+| D9 | Fixed | The Dual-Bar Deck caption names the pool behind Google AI's headline number ("low: C&G W"), and deck/capsule tooltips say which pool is shown. |
+| D11 | Fixed | Rocker keys grow when a label wraps instead of spilling out, the preview switcher uses short labels, and the preview popover fits short viewports. Checked at 1024×656. |
+
+Still open: M1/M2 (Codex on Windows, needs a real host), L2 (spoofed Claude User-Agent), L4, L5/clippy warnings, L6 (single 740 kB bundle), L8, L10, and CI actions pinned by tag rather than SHA.

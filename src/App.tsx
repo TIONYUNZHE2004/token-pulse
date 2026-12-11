@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Rocker, SKINS, ToastCapsule } from './components/NotBoringPrimitives';
 import { TokenPulseLogo } from './components/ProviderIcon';
+import { displayPercent } from './lib/pacing';
 import { playSkinPop, playSwitchDetent, playSyncChime, setSoundEnabled } from './lib/sounds';
 import {
   getAppState,
@@ -33,7 +34,7 @@ function summarizeLowest(providers: ProviderQuotaSnapshot[]): string {
       const values = p.groups.flatMap((g) =>
         [g.fiveHourWindow, g.weeklyWindow].flatMap((w) => (w ? [w.remainingPercent] : []))
       );
-      const pct = values.length ? `${Math.round(Math.min(...values))}%` : '--';
+      const pct = values.length ? `${displayPercent(Math.min(...values))}%` : '--';
       return `${PROVIDER_CODE[p.providerId]} ${pct}`;
     })
     .join(' · ');
@@ -327,10 +328,10 @@ export function App() {
       <div className="absolute top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5">
         <Rocker
           options={[
-            { value: 'desktop', label: 'Desktop HUD' },
-            { value: 'deck', label: 'Dual-Bar Deck' },
-            { value: 'capsule', label: 'Micro Capsule' },
-            { value: 'popover', label: 'Tray Popover' },
+            { value: 'desktop', label: 'HUD' },
+            { value: 'deck', label: 'Deck' },
+            { value: 'capsule', label: 'Capsule' },
+            { value: 'popover', label: 'Popover' },
             { value: 'dashboard', label: 'Dashboard' },
           ]}
           value={previewStage}
@@ -451,7 +452,7 @@ export function App() {
             )}
 
             {previewStage === 'popover' && previewTrayOpen && (
-              <div className="absolute right-4 bottom-2 w-[400px] h-[600px] max-h-[calc(100vh-128px)]">
+              <div className="absolute right-4 bottom-2 w-[400px] h-[600px] max-h-full">
                 <PopoverView
                   state={state}
                   refreshing={refreshing}

@@ -38,7 +38,7 @@ import { PROVIDER_META, ProviderIcon, Wordmark } from '../components/ProviderIco
 import { QuotaTile } from '../components/QuotaDial';
 import { latestProviderSync, StatusChip } from '../components/StatusChip';
 import { UsageCadenceCalendar } from '../components/UsageCadenceCalendar';
-import { computeSecondsRemaining, formatDurationCompact, formatRelativeAge } from '../lib/pacing';
+import { computeSecondsRemaining, displayPercent, formatDurationCompact, formatRelativeAge } from '../lib/pacing';
 import { getSanitizedDiagnostics, isTauriRuntime } from '../lib/tauri';
 import type { AppSettings, AppStatePayload, ProviderId, SkinId } from '../types/models';
 
@@ -87,16 +87,17 @@ export function DashboardView({
   const activeSkinMeta = SKINS.find((s) => s.id === state.settings.skin) ?? SKINS[0];
 
   const lowestRemaining = useMemo(() => {
-    let lowest: { provider: string; label: string; remaining: number } | null = null;
+    let lowest: { provider: string; label: string; remaining: number; raw: number } | null = null;
     for (const p of state.providers) {
       for (const g of p.groups) {
         for (const w of [g.fiveHourWindow, g.weeklyWindow]) {
           if (!w) continue;
-          if (!lowest || w.remainingPercent < lowest.remaining) {
+          if (!lowest || w.remainingPercent < lowest.raw) {
             lowest = {
               provider: p.displayName,
               label: w.windowSeconds <= 86_400 ? '5-Hour' : 'Weekly',
-              remaining: Math.round(w.remainingPercent),
+              remaining: displayPercent(w.remainingPercent),
+              raw: w.remainingPercent,
             };
           }
         }
@@ -110,7 +111,7 @@ export function DashboardView({
     for (const p of state.providers) {
       for (const g of p.groups) {
         for (const w of [g.fiveHourWindow, g.weeklyWindow]) {
-          if (!w || Math.round(w.remainingPercent) >= 100) continue;
+          if (!w || w.remainingPercent >= 100) continue;
           const secs = computeSecondsRemaining(w, nowMs);
           if (secs !== null && (!best || secs < best.secs)) {
             const winName = w.windowSeconds <= 86_400 ? '5-Hour' : 'Weekly';
@@ -311,7 +312,7 @@ export function DashboardView({
                     <div className="nb-label">Lowest Remaining</div>
                     <div
                       className={`mt-2 text-[38px] @[620px]:text-[44px] tabular-nums whitespace-nowrap ${
-                        lowestRemaining?.remaining === 0 ? 'nb-hero-digit-debossed' : 'nb-hero-digit'
+                        lowestRemaining && lowestRemaining.raw <= 0 ? 'nb-hero-digit-debossed' : 'nb-hero-digit'
                       }`}
                     >
                       {lowestRemaining ? `${lowestRemaining.remaining}%` : '--'}

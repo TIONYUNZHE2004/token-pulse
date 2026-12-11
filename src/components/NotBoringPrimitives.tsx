@@ -82,7 +82,8 @@ export function Rocker<T extends string>({
               }
             }}
             className={`relative rounded-[9px] text-[12.5px] font-bold cursor-pointer transition-colors ${
-              vertical ? 'h-10 px-3 flex items-center justify-between' : 'h-8 px-3'
+              // min-h (not h) so a label that wraps grows the key instead of spilling out of it
+              vertical ? 'h-10 px-3 flex items-center justify-between' : 'min-h-8 px-3 py-1 leading-tight'
             } ${active ? 'nb-keycap' : 'nb-ink-muted hover:opacity-80'}`}
           >
             {opt.label}

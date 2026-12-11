@@ -1,5 +1,5 @@
 use crate::models::{
-    seconds_until_iso, AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot,
+    display_percent, seconds_until_iso, AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot,
     ProviderStatus,
 };
 use crate::providers::chatgpt::ChatGptCodexAdapter;
@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
-use tokio::sync::{watch, RwLock};
+use tokio::sync::{watch, Notify, RwLock};
 use tokio::task::JoinSet;
 
 pub struct BackoffState {
@@ -37,6 +37,10 @@ pub struct AppRuntimeState {
     pub http_client: reqwest::Client,
     /// Quota windows already announced as low; cleared when they recover.
     pub low_quota_alerted: Mutex<HashSet<String>>,
+    /// Held for the whole of a poll so a manual refresh and a scheduled poll never overlap.
+    pub poll_lock: tokio::sync::Mutex<()>,
+    /// Signalled when the poll interval changes, so the scheduler re-times its next poll at once.
+    pub poll_interval_changed: Notify,
 }
 
 /// Matches the "Low quota alert (<15%)" setting and the critical colour in the UI.
@@ -94,7 +98,7 @@ pub fn collect_low_quota_alerts(
                     .unwrap_or_default();
                 alerts.push(LowQuotaAlert {
                     title: format!("{name}: quota low"),
-                    body: format!("{kind} limit: {:.0}% left{reset}", w.remaining_percent.max(0.0)),
+                    body: format!("{kind} limit: {}% left{reset}", display_percent(w.remaining_percent)),
                 });
             }
         }
@@ -140,7 +144,7 @@ pub fn format_tray_tooltip(snapshots: &[ProviderQuotaSnapshot]) -> String {
         .map(|s| {
             let pct = s
                 .lowest_remaining()
-                .map(|rem| format!("{:.0}% left", rem))
+                .map(|rem| format!("{}% left", display_percent(rem)))
                 .unwrap_or_else(|| "--".to_string());
             format!("{} {}", s.display_name, pct)
         })
@@ -155,6 +159,17 @@ pub async fn poll_all_providers(
     force: bool,
     only: Option<ProviderId>,
 ) -> Vec<ProviderQuotaSnapshot> {
+    // Forced polls (manual refresh, tray, Test) wait for a running poll to finish.
+    // Scheduled polls skip their turn instead of queueing a duplicate.
+    let _poll_guard = if force {
+        state.poll_lock.lock().await
+    } else {
+        match state.poll_lock.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => return state.snapshot_ordered().await,
+        }
+    };
+
     let wsl_homes = discover_running_wsl_homes().await;
     let ctx = DiscoveryContext {
         native_home: dirs::home_dir(),
@@ -358,19 +373,25 @@ pub fn spawn_background_poller(state: Arc<AppRuntimeState>, app: AppHandle) {
     let mut rx = state.refresh_tx.subscribe();
     tauri::async_runtime::spawn(async move {
         let _ = poll_all_providers(state.clone(), &app, true, None).await;
+        let mut last_poll = Instant::now();
 
         loop {
+            // Deadline is recomputed every turn, so an interval change re-times the pending poll.
             let interval_secs = state.settings.read().await.poll_interval_seconds.max(60);
+            let deadline = last_poll + Duration::from_secs(interval_secs);
             tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(interval_secs)) => {
+                _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                     let _ = poll_all_providers(state.clone(), &app, false, None).await;
+                    last_poll = Instant::now();
                 }
                 changed = rx.changed() => {
                     if changed.is_err() {
                         break;
                     }
                     let _ = poll_all_providers(state.clone(), &app, true, None).await;
+                    last_poll = Instant::now();
                 }
+                _ = state.poll_interval_changed.notified() => {}
             }
         }
     });

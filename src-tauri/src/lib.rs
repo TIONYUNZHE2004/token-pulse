@@ -362,6 +362,9 @@ async fn save_settings(
     }
     state.storage.save_settings(&settings)?;
     *state.settings.write().await = settings.clone();
+    if prev.poll_interval_seconds != settings.poll_interval_seconds {
+        state.poll_interval_changed.notify_one();
+    }
 
     let needs_window_update = prev.widget_mode != settings.widget_mode
         || prev.widget_click_through != settings.widget_click_through
@@ -609,6 +612,8 @@ pub fn run() {
                 refresh_tx,
                 http_client,
                 low_quota_alerted: Mutex::new(HashSet::new()),
+                poll_lock: tokio::sync::Mutex::new(()),
+                poll_interval_changed: tokio::sync::Notify::new(),
             });
             app.manage(runtime_state.clone());
 

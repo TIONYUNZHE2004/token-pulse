@@ -30,9 +30,19 @@ export function formatDurationCompact(seconds: number): string {
   return `${Math.max(1, mins)}m`;
 }
 
+/**
+ * Remaining-% for display: rounded down, so it never overstates what is left
+ * (99.6 -> 99, 14.6 -> 14, matching the "<15%" alert), except that a sliver
+ * above zero shows as 1 rather than reading as empty (0.4 -> 1).
+ */
+export function displayPercent(raw: number): number {
+  const p = Math.max(0, Math.min(100, raw));
+  if (p > 0 && p < 1) return 1;
+  return Math.floor(p);
+}
+
 export function formatRefreshSentence(window: QuotaWindow, nowMs: number = Date.now()): string | null {
-  const remaining = Math.max(0, Math.min(100, Math.round(window.remainingPercent)));
-  if (remaining >= 100) return null;
+  if (window.remainingPercent >= 100) return null;
   const secs = computeSecondsRemaining(window, nowMs);
   if (secs === null) return null;
   if (secs <= 60) return 'Refreshes in < 1m';
@@ -40,9 +50,10 @@ export function formatRefreshSentence(window: QuotaWindow, nowMs: number = Date.
 }
 
 export function getQuotaHealth(remainingPercent: number): QuotaHealth {
+  // Same thresholds as the "Low quota alert (<15%)" setting, applied to the exact value.
   const pct = Math.max(0, Math.min(100, remainingPercent));
-  if (pct <= 15) return 'critical';
-  if (pct <= 35) return 'warning';
+  if (pct < 15) return 'critical';
+  if (pct < 35) return 'warning';
   return 'healthy';
 }
 

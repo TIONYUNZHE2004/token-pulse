@@ -5,7 +5,7 @@
 # !TokenPulse
 
 **Tactile Windows 11/10 Desktop HUD, Floating Telemetry Bar & Tray Monitor for your AI Subscriptions.**  
-*Remaining weekly & 5-hour quotas, refresh countdowns, and renewal alerts — local-first, zero-telemetry, supply-chain hardened.*
+*Remaining weekly & 5-hour quotas, and refresh countdowns — local-first, zero-telemetry, supply-chain hardened.*
 
 <p>
   <a href="https://github.com/TIONYUNZHE2004/token-pulse/releases">
@@ -75,7 +75,7 @@
       Shared CLI / Desktop / Web pool:<br />
       • <strong>Weekly Limit</strong> + reset countdown<br />
       • <strong>5-Hour Limit</strong> + auto tier badge<br /><br />
-      <sub>Source: <code>~/.claude/.credentials.json</code> (picks freshest)</sub>
+      <sub>Source: <code>~/.claude/.credentials.json</code> (picks freshest); account email from <code>~/.claude.json</code></sub>
     </td>
     <td align="center" width="33%" valign="top">
       <br />
@@ -133,7 +133,7 @@ Supply-chain defense is a first-class design requirement of this repository (see
 * **No Blind Dependency Updates:** Dependencies are **intentionally frozen** via `pnpm-lock.yaml` and **never** auto-bumped or auto-merged via bots. Package upgrades happen only manually after diff/maintainer review for verified CVEs or breaking fixes.
 * **Strict Frozen Lockfile in CI:** GitHub Actions runs strict `pnpm install --frozen-lockfile` (zero fallback installs) with `permissions: contents: read` on all builds and PRs (`contents: write` is isolated solely to tagged release uploads).
 * **npm Postinstall Scripts Blocked:** [`pnpm-workspace.yaml`](pnpm-workspace.yaml) blocks all third-party npm lifecycle scripts by default except the explicitly allowlisted `esbuild` bundler.
-* **Strictly Read-Only & Zero Cookie Scraping:** Never modifies `~/.claude/`, `~/.codex/`, or `~/.gemini/`; never rotates CLI OAuth refresh tokens; never scrapes Chromium/Edge DPAPI cookies; installs per-user (`currentUser`, no admin prompt); and auto-redacts emails + local OS usernames in exported Diagnostics.
+* **Strictly Read-Only & Zero Cookie Scraping:** Never modifies `~/.claude/`, `~/.claude.json`, `~/.codex/`, or `~/.gemini/`; never rotates CLI OAuth refresh tokens; never scrapes Chromium/Edge DPAPI cookies; installs per-user (`currentUser`, no admin prompt); and auto-redacts emails + local OS usernames in exported Diagnostics.
 * **Minimal Auditable Network Surface (Self-Audit in 5 Seconds):**
   ```bash
   grep -rn "https\?://" src-tauri/src/ src/
@@ -149,13 +149,12 @@ Supply-chain defense is a first-class design requirement of this repository (see
 | `tauri` (`tray-icon`, `image-png`) | Native Windows shell, tray icon & WebView2 IPC |
 | `tauri-plugin-single-instance` | Prevent duplicate app instances |
 | `tauri-plugin-autostart` | Optional launch at Windows login |
-| `tauri-plugin-notification` | Local Windows quota & renewal alerts |
-| `tauri-plugin-opener` | Open billing portal links on user click |
+| `tauri-plugin-notification` | Local Windows quota alerts |
 | `tauri-plugin-store` | Tauri store integration |
 | `reqwest` (`json`, `rustls-tls`) | Pure-Rust TLS client for the 2 quota endpoints |
 | `rusqlite` (`bundled`) | Local SQLite database for 30-day history |
 | `tokio` | Async runtime for concurrent polling & silent subprocesses |
-| `serde`, `serde_json`, `chrono`, `dirs`, `async-trait`, `thiserror` | JSON parsing, date rollover math & typed errors |
+| `serde`, `serde_json`, `chrono`, `dirs`, `async-trait`, `thiserror` | JSON parsing, reset-time math & typed errors |
 
 **Frontend (`package.json`)**
 | Package | Purpose |
@@ -175,7 +174,7 @@ Supply-chain defense is a first-class design requirement of this repository (see
 
 * **4 Collectible Tactile Skins:** Swap instantly between **`SKNx001 Graphite`**, **`SKNx002 Chroma`**, **`SKNx003 Tokyo Night`**, and **`SKNx004 Stone`** — with optional zero-dependency Web Audio tactile clicks.
 * **Built for Windows 11 + WSL2 Developers:** Discovers Windows native paths (`%USERPROFILE%`, `%LOCALAPPDATA%`) and *only currently running* WSL2 distros (`\\wsl.localhost\<distro>\home\<user>\...`) silently (`CREATE_NO_WINDOW`) without cold-booting stopped VMs.
-* **Subscription Renewal & Expiry Tracker:** Local-midnight renewal/expiry countdowns, auto-rollover reminders, 30-day SQLite trend chart, and a 12-week Mon–Sun usage cadence calendar.
+* **Quota History:** 30-day SQLite trend chart (lowest 5-hour or weekly remaining per hour or day, every quota pool) and a 5-week Mon–Sun usage cadence calendar.
 * **Multi-Monitor DPI Safe:** Dynamically resizes on monitor unplug/DPI changes and rescues off-screen windows back onto your primary display.
 
 ---
@@ -185,7 +184,7 @@ Supply-chain defense is a first-class design requirement of this repository (see
 > **Security Tip:** For maximum assurance, we recommend auditing `src-tauri/src/` and building from source below. If you prefer prebuilt installers:
 
 1. Download the latest standalone **`.msi`** (or **`-setup.exe`**) and `checksums.txt` from [**GitHub Releases**](https://github.com/TIONYUNZHE2004/token-pulse/releases).
-2. Run the installer — newer versions upgrade in-place automatically while preserving your local settings, renewals, and history under `%APPDATA%\dev.tokenpulse.desktop\`.
+2. Run the installer — newer versions upgrade in-place automatically while preserving your local settings and history under `%APPDATA%\dev.tokenpulse.desktop\`.
 
 <details>
 <summary><strong>Verify SHA-256 Checksum &amp; Windows SmartScreen Note</strong></summary>

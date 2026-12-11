@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  CalendarClock,
   GripVertical,
   LayoutGrid,
   Lock,
@@ -12,8 +11,8 @@ import {
 } from 'lucide-react';
 import { type CSSProperties, useMemo, useState } from 'react';
 import { PROVIDER_META, ProviderIcon, Wordmark } from '../components/ProviderIcon';
-import { computeSecondsRemaining, formatDurationCompact } from '../lib/pacing';
-import { computeSubscriptionState } from '../lib/subscriptions';
+import { latestProviderSync, providerStatus, StatusChip } from '../components/StatusChip';
+import { computeSecondsRemaining, displayPercent, formatDurationCompact, formatRelativeAge } from '../lib/pacing';
 import type {
   AppStatePayload,
   ProviderId,
@@ -40,48 +39,73 @@ function healthColor(percent: number): string {
   return 'var(--nb-ring-healthy)';
 }
 
+/** "Gemini Models" -> "Gemini", "Claude & GPT Models" -> "C&G": fits the 8.5px deck caption. */
+function shortPoolName(title: string): string {
+  const t = title.replace(/ Models$/i, '').trim();
+  if (t.length <= 7) return t;
+  return t
+    .split(/\s+/)
+    .map((w) => (w === '&' ? '&' : w[0]?.toUpperCase() ?? ''))
+    .join('');
+}
+
+/**
+ * Lowest weekly, 5-hour and overall remaining % across all of a provider's pools.
+ * `lowestSource` names the pool and window behind `lowest` when there is more than one pool.
+ */
 function summarizeProviderWindows(provider: ProviderQuotaSnapshot): {
   lowest: number | null;
   weekly: number | null;
   fiveHour: number | null;
+  lowestSource: string | null;
 } {
   let lowest: number | null = null;
   let weekly: number | null = null;
   let fiveHour: number | null = null;
+  let lowestSource: string | null = null;
+  const multi = provider.groups.length > 1;
   for (const g of provider.groups) {
-    if (g.weeklyWindow) {
-      const v = g.weeklyWindow.remainingPercent;
-      weekly = weekly === null ? v : Math.min(weekly, v);
-      lowest = lowest === null ? v : Math.min(lowest, v);
-    }
-    if (g.fiveHourWindow) {
-      const v = g.fiveHourWindow.remainingPercent;
-      fiveHour = fiveHour === null ? v : Math.min(fiveHour, v);
-      lowest = lowest === null ? v : Math.min(lowest, v);
+    for (const [w, kind] of [
+      [g.weeklyWindow, 'W'],
+      [g.fiveHourWindow, '5h'],
+    ] as const) {
+      if (!w) continue;
+      const v = w.remainingPercent;
+      if (kind === 'W') weekly = weekly === null ? v : Math.min(weekly, v);
+      else fiveHour = fiveHour === null ? v : Math.min(fiveHour, v);
+      if (lowest === null || v < lowest) {
+        lowest = v;
+        lowestSource = multi ? `${shortPoolName(g.title)} ${kind}` : null;
+      }
     }
   }
-  return { lowest, weekly, fiveHour };
+  return { lowest, weekly, fiveHour, lowestSource };
 }
 
 function buildProviderTooltip(provider: ProviderQuotaSnapshot, nowMs: number): string {
+  const status = providerStatus(provider);
+  const prefix = status ? `[${status.label}] ` : '';
   if (provider.groups.length === 0) {
     return `${provider.displayName}: ${provider.lastError ?? 'Not connected'}`;
   }
   const parts = provider.groups.map((g) => {
     const segs: string[] = [];
     if (g.weeklyWindow) {
-      const pct = Math.round(g.weeklyWindow.remainingPercent);
+      const pct = displayPercent(g.weeklyWindow.remainingPercent);
       const secs = computeSecondsRemaining(g.weeklyWindow, nowMs);
       segs.push(`Weekly ${pct}%${secs ? ` (${formatDurationCompact(secs)})` : ''}`);
     }
     if (g.fiveHourWindow) {
-      const pct = Math.round(g.fiveHourWindow.remainingPercent);
+      const pct = displayPercent(g.fiveHourWindow.remainingPercent);
       const secs = computeSecondsRemaining(g.fiveHourWindow, nowMs);
       segs.push(`5h ${pct}%${secs ? ` (${formatDurationCompact(secs)})` : ''}`);
     }
     return provider.groups.length > 1 ? `${g.title}: ${segs.join(' · ')}` : segs.join(' · ');
   });
-  return `${provider.displayName} — ${parts.join(' | ')}`;
+  const { lowest, lowestSource } = summarizeProviderWindows(provider);
+  const headline =
+    lowest !== null && lowestSource ? ` (showing lowest: ${lowestSource} ${displayPercent(lowest)}%)` : '';
+  return `${prefix}${provider.displayName}${headline} — ${parts.join(' | ')}`;
 }
 
 function shortProviderCode(id: ProviderId): string {
@@ -101,15 +125,11 @@ function CompactGauge({
   nowMs: number;
   stale: boolean;
 }) {
-  const pct = Math.round(Math.max(0, Math.min(100, win.remainingPercent)));
+  const pct = displayPercent(win.remainingPercent);
   const secs = computeSecondsRemaining(win, nowMs);
   const resetText =
-    pct >= 100 && !secs
-      ? 'FULL'
-      : secs !== null
-        ? formatDurationCompact(secs)
-        : 'FULL';
-  const fill = stale ? 'var(--nb-ink-subtle)' : healthColor(pct);
+    win.remainingPercent >= 100 ? 'FULL' : secs !== null ? formatDurationCompact(secs) : '—';
+  const fill = stale ? 'var(--nb-ink-subtle)' : healthColor(win.remainingPercent);
 
   return (
     <div className="nb-widget-well rounded-[10px] px-2.5 py-1.5 min-w-0">
@@ -166,7 +186,7 @@ export function WidgetView({
     for (const p of state.providers) {
       for (const g of p.groups) {
         for (const w of [g.fiveHourWindow, g.weeklyWindow]) {
-          if (!w || Math.round(w.remainingPercent) >= 100) continue;
+          if (!w || w.remainingPercent >= 100) continue;
           const secs = computeSecondsRemaining(w, nowMs);
           if (secs !== null && (!best || secs < best.secs)) {
             best = { label: shortProviderCode(p.providerId), secs };
@@ -176,17 +196,6 @@ export function WidgetView({
     }
     return best;
   }, [state.providers, nowMs]);
-
-  const soonestRenewal = useMemo(() => {
-    let best: ReturnType<typeof computeSubscriptionState> | null = null;
-    for (const sub of state.subscriptions) {
-      if (sub.status !== 'active') continue;
-      const c = computeSubscriptionState(sub, new Date(nowMs));
-      if (c.daysRemaining === null) continue;
-      if (!best || c.daysRemaining < (best.daysRemaining ?? Infinity)) best = c;
-    }
-    return best;
-  }, [state.subscriptions, nowMs]);
 
   // =========================================================================
   // OPTION C: MICRO CORNER CAPSULE (34px pill, hover-reveal actions)
@@ -223,8 +232,9 @@ export function WidgetView({
           <div className="flex items-center gap-2 shrink-0">
             {state.providers.map((p, idx) => {
               const { lowest } = summarizeProviderWindows(p);
-              const pct = lowest !== null ? Math.round(lowest) : null;
-              const isCrit = pct !== null && pct < 15;
+              const pct = lowest !== null ? displayPercent(lowest) : null;
+              const isCrit = lowest !== null && lowest < 15;
+              const notLive = providerStatus(p) !== null;
               const dotColor = isCrit
                 ? 'var(--nb-ring-critical)'
                 : PROVIDER_META[p.providerId].accent;
@@ -244,14 +254,13 @@ export function WidgetView({
                     className="inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:brightness-125 transition-all"
                   >
                     <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${isCrit ? 'nb-led-pulse' : ''}`}
-                      style={{
-                        background: dotColor,
-                        boxShadow: isCrit ? `0 0 8px ${dotColor}` : undefined,
-                      }}
-                    />
+                      className={`font-mono text-[9.5px] font-extrabold leading-none shrink-0 ${isCrit ? 'nb-led-pulse' : ''}`}
+                      style={{ color: dotColor }}
+                    >
+                      {shortProviderCode(p.providerId)}
+                    </span>
                     <span
-                      className="font-mono text-[11.5px] font-extrabold tabular-nums leading-none"
+                      className={`font-mono text-[11.5px] font-extrabold tabular-nums leading-none ${notLive ? 'opacity-50' : ''}`}
                       style={{ color: isCrit ? 'var(--nb-ring-critical)' : 'var(--nb-ink)' }}
                     >
                       {pct !== null ? `${pct}%` : '--'}
@@ -324,16 +333,17 @@ export function WidgetView({
         {/* 3 Dual-Bar Provider Slots */}
         <div className="flex items-center gap-1.5 flex-1 min-w-0 justify-center">
           {state.providers.map((p) => {
-            const { lowest, weekly, fiveHour } = summarizeProviderWindows(p);
-            const primaryPct = lowest !== null ? Math.round(lowest) : null;
-            const wkPct = weekly !== null ? Math.round(weekly) : null;
-            const fhPct = fiveHour !== null ? Math.round(fiveHour) : null;
-            const isCrit = primaryPct !== null && primaryPct < 15;
+            const { lowest, weekly, fiveHour, lowestSource } = summarizeProviderWindows(p);
+            const primaryPct = lowest !== null ? displayPercent(lowest) : null;
+            const wkPct = weekly !== null ? displayPercent(weekly) : null;
+            const fhPct = fiveHour !== null ? displayPercent(fiveHour) : null;
+            const isCrit = lowest !== null && lowest < 15;
+            const notLive = providerStatus(p) !== null;
             const brandHex = PROVIDER_META[p.providerId].accent;
             const wkBarColor =
-              wkPct !== null && wkPct < 35 ? healthColor(wkPct) : brandHex;
+              weekly !== null && weekly < 35 ? healthColor(weekly) : brandHex;
             const fhBarColor =
-              fhPct !== null ? healthColor(fhPct) : 'var(--nb-ink-subtle)';
+              fiveHour !== null ? healthColor(fiveHour) : 'var(--nb-ink-subtle)';
 
             return (
               <button
@@ -348,7 +358,7 @@ export function WidgetView({
               >
                 <ProviderIcon providerId={p.providerId} size="xs" />
 
-                <div className="flex flex-col gap-0.5 text-left">
+                <div className={`flex flex-col gap-0.5 text-left ${notLive ? 'opacity-50' : ''}`}>
                   {/* Top row: primary % + stacked dual micro-bars */}
                   <div className="flex items-center gap-1.5 leading-none">
                     <span
@@ -382,11 +392,13 @@ export function WidgetView({
                     </div>
                   </div>
 
-                  {/* Bottom row: W xx · 5h xx */}
+                  {/* Bottom row: where the headline % comes from (multi-pool) or W xx · 5h xx */}
                   <div className="font-mono text-[8.5px] font-semibold nb-ink-subtle tabular-nums leading-none">
-                    {wkPct !== null || fhPct !== null
-                      ? `W ${wkPct ?? '--'} · 5h ${fhPct ?? '--'}`
-                      : 'Not linked'}
+                    {lowestSource
+                      ? `low: ${lowestSource}`
+                      : wkPct !== null || fhPct !== null
+                        ? `W ${wkPct ?? '--'} · 5h ${fhPct ?? '--'}`
+                        : 'Not linked'}
                   </div>
                 </div>
               </button>
@@ -531,6 +543,7 @@ export function WidgetView({
                   <span className="text-[13px] font-extrabold tracking-tight nb-ink truncate">
                     {provider.displayName}
                   </span>
+                  <StatusChip provider={provider} className="text-[8.5px] px-1.5" />
                 </button>
 
                 {multi ? (
@@ -613,23 +626,11 @@ export function WidgetView({
             ? `${soonestRefresh.label} ${formatDurationCompact(soonestRefresh.secs)}`
             : 'ALL FULL'}
         </span>
-        <button
-          type="button"
-          onClick={() => onOpenDashboard('subscriptions')}
-          className="inline-flex items-center gap-1.5 cursor-pointer shrink-0 nb-ink-muted hover:nb-ink"
-          style={{
-            color:
-              soonestRenewal &&
-              (soonestRenewal.urgency === 'urgent' || soonestRenewal.urgency === 'expired')
-                ? 'var(--nb-vermilion)'
-                : undefined,
-          }}
-        >
-          <CalendarClock className="w-3 h-3" />
-          {soonestRenewal
-            ? `${soonestRenewal.record.planName.split(' ')[0].toUpperCase()} ${soonestRenewal.daysRemaining}D`
-            : 'RENEWALS'}
-        </button>
+        <span className="nb-ink-subtle shrink-0">
+          {latestProviderSync(state.providers)
+            ? `SYNCED ${formatRelativeAge(latestProviderSync(state.providers), nowMs).toUpperCase()}`
+            : 'NOT SYNCED'}
+        </span>
       </footer>
     </div>
   );

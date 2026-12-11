@@ -1,5 +1,5 @@
 import { useAnimatedNumber } from '../lib/useAnimatedNumber';
-import { computeSecondsRemaining, formatDurationCompact, getQuotaHealth } from '../lib/pacing';
+import { computeSecondsRemaining, displayPercent, formatDurationCompact, getQuotaHealth } from '../lib/pacing';
 import type { QuotaWindow } from '../types/models';
 import { Interactive3DStage } from './NotBoringPrimitives';
 
@@ -15,11 +15,14 @@ export function QuotaDial({
   size = 40,
   stale = false,
   ticks = false,
+  healthPercent,
 }: {
   percent: number;
   size?: number;
   stale?: boolean;
   ticks?: boolean;
+  /** Exact remaining % for the colour; `percent` may be rounded or mid-animation. */
+  healthPercent?: number;
 }) {
   const clamped = Math.max(0, Math.min(100, percent));
   const stroke = size >= 64 ? 6.5 : 4.5;
@@ -28,7 +31,7 @@ export function QuotaDial({
   const c = size / 2;
   const circumference = 2 * Math.PI * r;
   const offset = circumference * (1 - clamped / 100);
-  const color = stale ? 'var(--nb-ink-subtle)' : HEALTH_VAR[getQuotaHealth(clamped)];
+  const color = stale ? 'var(--nb-ink-subtle)' : HEALTH_VAR[getQuotaHealth(healthPercent ?? clamped)];
 
   const endAngle = (clamped / 100) * 2 * Math.PI - Math.PI / 2;
   const beadX = c + r * Math.cos(endAngle);
@@ -100,11 +103,11 @@ export function QuotaTile({
   stale?: boolean;
   nowMs?: number;
 }) {
-  const target = Math.max(0, Math.min(100, Math.round(quotaWindow.remainingPercent)));
+  const target = displayPercent(quotaWindow.remainingPercent);
   const animated = useAnimatedNumber(target);
   const shown = Math.round(animated);
-  const empty = target === 0;
-  const full = target >= 100;
+  const empty = quotaWindow.remainingPercent <= 0;
+  const full = quotaWindow.remainingPercent >= 100;
   const secs = computeSecondsRemaining(quotaWindow, nowMs);
   const countdown = full
     ? null
@@ -145,7 +148,7 @@ export function QuotaTile({
           </div>
 
           <Interactive3DStage className="shrink-0 self-end @[240px]:self-center cursor-grab">
-            <QuotaDial percent={animated} size={76} stale={stale} ticks />
+            <QuotaDial percent={animated} size={76} stale={stale} ticks healthPercent={quotaWindow.remainingPercent} />
           </Interactive3DStage>
         </div>
       </div>
@@ -171,7 +174,7 @@ export function QuotaTile({
           {full ? 'FULL' : secs === 0 ? '↻ NOW' : countdown ? `↻ ${countdown}` : '—'}
         </div>
       </div>
-      <QuotaDial percent={animated} size={40} stale={stale} />
+      <QuotaDial percent={animated} size={40} stale={stale} healthPercent={quotaWindow.remainingPercent} />
     </div>
   );
 }

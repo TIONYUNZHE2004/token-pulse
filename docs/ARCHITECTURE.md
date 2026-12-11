@@ -2,7 +2,7 @@
 
 **TokenPulse** is a local-first, zero-telemetry **Tauri v2** desktop application (Rust backend + React 19 / TypeScript / Tailwind CSS v4 frontend) built for **Windows 11/10 + WSL2** workflows.
 
-It monitors live rolling quotas and reset countdowns across **Google AI Pro (Antigravity CLI `agy`)**, **Claude Pro / Max**, and **ChatGPT Business Team / Plus / Pro**, paired with a local **Subscription Renewal & Expiry Manager**.
+It monitors live rolling quotas and reset countdowns across **Google AI Pro (Antigravity CLI `agy`)**, **Claude Pro / Max**, and **ChatGPT Business Team / Plus / Pro**.
 
 ---
 
@@ -13,7 +13,7 @@ flowchart TB
     subgraph Windows["Windows 11 / 10 Host (Tauri v2 Rust Core)"]
         Tray["System Tray Icon + Hover Tooltip + Context Menu"]
         Poller["Async Tokio Poller (1-10m cadence + per-provider backoff)"]
-        Store["Local Storage: JSON settings/subscriptions/cache + rusqlite (30d history)"]
+        Store["Local Storage: JSON settings/cache + rusqlite (30d history)"]
 
         subgraph Adapters["Provider Adapters (Read-Only Trait)"]
             Google["GoogleGeminiAdapter (agy CLI)"]
@@ -79,6 +79,7 @@ All providers implement a unified Rust trait (`ProviderAdapter` in `src-tauri/sr
   * Windows: `%USERPROFILE%\.claude\.credentials.json` (plus `CLAUDE_CODE_OAUTH_TOKEN`, `TOKENPULSE_CLAUDE_CREDENTIALS`, or optional `TOKENPULSE_CLAUDE_SESSION_KEY` + `TOKENPULSE_CLAUDE_ORG_ID`)
   * Running WSL2: `\\wsl.localhost\<distro>\home\<user>\.claude\.credentials.json`
   * Automatically prioritizes the freshest `.credentials.json` by `expiresAt` descending across Windows and WSL2.
+  * Account label: `oauthAccount.emailAddress` from the sibling `~/.claude.json` (read-only).
 * **Fetch:** `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer <accessToken>` and `anthropic-beta: oauth-2025-04-20`.
 
 ### 3.3 ChatGPT Business Team / Plus / Pro (`ChatGptCodexAdapter` — `src-tauri/src/providers/chatgpt.rs`)
@@ -120,12 +121,12 @@ token-monitor/
 │   ├── App.tsx                      # Native multi-window router + Browser Preview Studio
 │   ├── styles/tokens.css            # 4 tactile skins + translucent widget glass tokens
 │   ├── types/models.ts              # Shared TypeScript data models
-│   ├── lib/                         # Tauri IPC, mock preview data, pacing, renewals, Web Audio clicks
-│   ├── components/                  # NotBoringPrimitives, ProviderIcon, QuotaDial, RenewalBadge, Calendar, Drawer
+│   ├── lib/                         # Tauri IPC, mock preview data, pacing, Web Audio clicks
+│   ├── components/                  # NotBoringPrimitives, ProviderIcon, QuotaDial, StatusChip, Calendar
 │   └── views/
 │       ├── PopoverView.tsx          # Tray flyout
 │       ├── WidgetView.tsx           # Desktop HUD, Dual-Bar Deck, and Micro Capsule
-│       └── DashboardView.tsx        # Overview, Renewals, History, Skins & Sources
+│       └── DashboardView.tsx        # Overview, History, Skins & Sources
 └── src-tauri/
     ├── Cargo.toml
     ├── tauri.conf.json

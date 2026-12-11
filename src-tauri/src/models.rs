@@ -147,64 +147,6 @@ impl ProviderQuotaSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BillingCycle {
-    Monthly,
-    Annual,
-    Quarterly,
-    CustomDays,
-    OneTime,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LifecycleMode {
-    AutoRenew,
-    FixedExpiry,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SubscriptionStatus {
-    Active,
-    Cancelled,
-    Paused,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubscriptionAlerts {
-    pub enabled: bool,
-    pub alert_days_before: i64,
-    pub desktop_notification: bool,
-    pub last_notified_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubscriptionRecord {
-    pub id: String,
-    pub provider_id: ProviderId,
-    pub plan_name: String,
-    pub account_label: Option<String>,
-    pub status: SubscriptionStatus,
-    pub billing_cycle: BillingCycle,
-    pub custom_cycle_days: Option<u32>,
-    pub lifecycle_mode: LifecycleMode,
-    pub auto_rollover: bool,
-    pub start_date: Option<String>,
-    /// Local calendar date YYYY-MM-DD
-    pub next_renewal_date: Option<String>,
-    /// Optional hard expiry date YYYY-MM-DD
-    pub plan_expiry_date: Option<String>,
-    pub alerts: SubscriptionAlerts,
-    pub manage_url: Option<String>,
-    pub notes: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPoint {
@@ -212,6 +154,8 @@ pub struct HistoryPoint {
     pub provider_id: ProviderId,
     pub five_hour_remaining: Option<f64>,
     pub weekly_remaining: Option<f64>,
+    /// Quota group within the provider (e.g. Gemini vs Claude & GPT); None for rows before per-group history.
+    pub group_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,9 +178,7 @@ impl Default for WidgetMode {
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub poll_interval_seconds: u64,
-    pub pause_when_idle: bool,
     pub notify_low_quota: bool,
-    pub notify_renewals: bool,
     pub launch_at_login: bool,
     #[serde(default = "default_skin")]
     pub skin: String,
@@ -269,9 +211,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             poll_interval_seconds: 180,
-            pause_when_idle: true,
             notify_low_quota: true,
-            notify_renewals: true,
             launch_at_login: false,
             skin: default_skin(),
             sound_enabled: false,
@@ -290,7 +230,6 @@ impl Default for AppSettings {
 #[serde(rename_all = "camelCase")]
 pub struct AppStatePayload {
     pub providers: Vec<ProviderQuotaSnapshot>,
-    pub subscriptions: Vec<SubscriptionRecord>,
     pub history: Vec<HistoryPoint>,
     pub settings: AppSettings,
     pub backdrop_mode: String,
@@ -299,8 +238,34 @@ pub struct AppStatePayload {
     pub is_sample_data: bool,
 }
 
+/// Remaining-% for display: rounded down so it never overstates what is left, except that a
+/// sliver above zero shows as 1 (0.4 -> 1). Mirrors `displayPercent` in `src/lib/pacing.ts`.
+pub fn display_percent(raw: f64) -> u8 {
+    let p = raw.clamp(0.0, 100.0);
+    if p > 0.0 && p < 1.0 {
+        1
+    } else {
+        p.floor() as u8
+    }
+}
+
 pub fn seconds_until_iso(iso: &str, now: DateTime<Utc>) -> Option<u64> {
     let dt = DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&Utc);
     let diff = dt.signed_duration_since(now).num_seconds();
     Some(diff.max(0) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_percent;
+
+    #[test]
+    fn display_percent_rounds_down_but_keeps_slivers_visible() {
+        assert_eq!(display_percent(99.6), 99);
+        assert_eq!(display_percent(100.0), 100);
+        assert_eq!(display_percent(0.4), 1);
+        assert_eq!(display_percent(0.0), 0);
+        assert_eq!(display_percent(66.895), 66);
+        assert_eq!(display_percent(14.6), 14);
+    }
 }

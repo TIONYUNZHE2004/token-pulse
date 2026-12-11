@@ -2,7 +2,7 @@
 
 ## 1. Visual Philosophy — Tactile Hardware Craft
 
-**!TokenPulse** is designed around physical hardware affordances inspired by tactile industrial electronics—extruded keycaps, recessed telemetry wells, machined circular quota dials, warm-amber switches, and collectible material finishes—while staying strictly **subscription-only** (remaining quota %, reset countdowns, usage cadence, and renewal/expiry dates; zero API billing clutter).
+**!TokenPulse** is designed around physical hardware affordances inspired by tactile industrial electronics—extruded keycaps, recessed telemetry wells, machined circular quota dials, warm-amber switches, and collectible material finishes—while staying strictly **subscription-only** (remaining quota %, reset countdowns, and usage cadence; zero API billing clutter).
 
 ### 4 Collectible Skins (`src/styles/tokens.css`)
 | SKU | Name | Palette Character |
@@ -34,18 +34,10 @@ Eliminates repeated clicks into the Windows system tray with three toggleable mo
 
 ### 2.2 System Tray Popover (`src/views/PopoverView.tsx`)
 * `400 × 620` logical (fluid `w-full h-full`, automatically clamped and rescaled to active monitor DPI on every open and `ScaleFactorChanged`).
-* Top hardware keycap cluster (Sound toggle, Skin swap, Pin, Open Dashboard, Sync), 3 subscription cartridges with machined circular dials, and an LCD-style telemetry footer (soonest refresh + soonest renewal).
+* Top hardware keycap cluster (Sound toggle, Skin swap, Pin, Open Dashboard, Sync), 3 subscription cartridges with machined circular dials, and an LCD-style telemetry footer (soonest refresh + last sync age).
 
 ### 2.3 Expanded Dashboard (`src/views/DashboardView.tsx`)
-Container-query responsive (`@container`) layout across 4 tabs:
-1. **Overview:** Tightest Quota, Next Refresh, and Next Renewal KPI stages + full expanded provider modules showing all sub-pools side by side.
-2. **Renewals & Expiry:** Active plan ledger with local-midnight countdowns, urgent alert banners, auto-rollover support, one-click `Mark Renewed`, and slide-over Add/Edit drawer.
-3. **History:** 30-day SQLite remaining-quota area chart + 12-week Mon–Sun usage cadence calendar with date hover readout.
-4. **Skins & Sources:** 3D isometric skin selector, Desktop Widget & Floating HUD controls (Mode, Glass Opacity, Position Lock, Click-Through Ghost Mode, Reset Position), polling cadence, tactile audio toggle, auto-discovered Windows/WSL2 sources, and privacy-sanitized diagnostics export.
-
----
-
-## 3. Subscription Lifecycle Rules (`src/lib/subscriptions.ts`)
-1. **Local Midnight Math:** Days remaining are computed against the user's local calendar date (`YYYY-MM-DD`) to prevent UTC off-by-one errors.
-2. **Effective Date Precedence:** When `planExpiryDate` is sooner than or equal to `nextRenewalDate` (or `lifecycleMode === 'fixed_expiry'`), the badge highlights `"Expires in Xd"`.
-3. **End-of-Month Clamping:** Monthly/quarterly/annual auto-rollover clamps safely to the last day of shorter months (e.g., Jan 31 → Feb 28).
+Container-query responsive (`@container`) layout across 3 tabs:
+1. **Overview:** Tightest Quota and Next Refresh KPI stages + full expanded provider modules showing all sub-pools side by side, each with a status chip (Stale / Sign in / Rate limited / Error) and last-sync age.
+2. **History:** 30-day SQLite remaining-quota area chart (5-Hour / Weekly toggle, lowest value per bucket across all quota pools) + 5-week Mon–Sun usage cadence calendar with date hover readout.
+3. **Skins & Sources:** 3D isometric skin selector, Desktop Widget & Floating HUD controls (Mode, Glass Opacity, Position Lock, Click-Through Ghost Mode, Reset Position), polling cadence, tactile audio toggle, auto-discovered Windows/WSL2 sources, and privacy-sanitized diagnostics export.

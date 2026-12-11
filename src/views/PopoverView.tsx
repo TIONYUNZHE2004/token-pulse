@@ -1,12 +1,11 @@
-import { AlertCircle, CalendarClock, Maximize2, Palette, Pin, RefreshCw, RotateCw, Volume2, VolumeX } from 'lucide-react';
+import { AlertCircle, Maximize2, Palette, Pin, RefreshCw, RotateCw, Volume2, VolumeX } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Keycap, Rocker } from '../components/NotBoringPrimitives';
 import { ProviderIcon, Wordmark } from '../components/ProviderIcon';
 import { QuotaTile } from '../components/QuotaDial';
-import { RenewalBadge } from '../components/RenewalBadge';
-import { computeSecondsRemaining, formatDurationCompact } from '../lib/pacing';
-import { computeSubscriptionState } from '../lib/subscriptions';
-import type { AppStatePayload, ComputedSubscriptionState, ProviderId } from '../types/models';
+import { latestProviderSync, providerStatus, StatusChip } from '../components/StatusChip';
+import { computeSecondsRemaining, formatDurationCompact, formatRelativeAge } from '../lib/pacing';
+import type { AppStatePayload } from '../types/models';
 import type { DashboardTab } from './DashboardView';
 
 interface PopoverViewProps {
@@ -32,47 +31,21 @@ export function PopoverView({
   onCycleSkin,
   onOpenDashboard,
 }: PopoverViewProps) {
-  const subsByProvider = useMemo(() => {
-    const map = new Map<ProviderId, ComputedSubscriptionState>();
-    for (const sub of state.subscriptions) {
-      if (sub.status !== 'active') continue;
-      const c = computeSubscriptionState(sub, new Date(nowMs));
-      const existing = map.get(sub.providerId);
-      if (
-        !existing ||
-        (c.daysRemaining !== null &&
-          (existing.daysRemaining === null || c.daysRemaining < existing.daysRemaining))
-      ) {
-        map.set(sub.providerId, c);
-      }
-    }
-    return map;
-  }, [state.subscriptions, nowMs]);
-
   const soonestRefresh = useMemo(() => {
     let best: { label: string; secs: number } | null = null;
     for (const p of state.providers) {
       for (const g of p.groups) {
         for (const w of [g.fiveHourWindow, g.weeklyWindow]) {
-          if (!w || Math.round(w.remainingPercent) >= 100) continue;
+          if (!w || w.remainingPercent >= 100) continue;
           const secs = computeSecondsRemaining(w, nowMs);
           if (secs !== null && (!best || secs < best.secs)) {
-            best = { label: p.providerId === 'antigravity' ? 'AG' : p.displayName, secs };
+            best = { label: p.providerId === 'antigravity' ? 'AG' : p.providerId === 'claude' ? 'CL' : 'GPT', secs };
           }
         }
       }
     }
     return best;
   }, [state.providers, nowMs]);
-
-  const soonestRenewal = useMemo(() => {
-    let best: ComputedSubscriptionState | null = null;
-    for (const c of subsByProvider.values()) {
-      if (c.daysRemaining === null) continue;
-      if (!best || c.daysRemaining < (best.daysRemaining ?? Infinity)) best = c;
-    }
-    return best;
-  }, [subsByProvider]);
 
   const [selectedGroups, setSelectedGroups] = useState<Record<string, string>>({});
   const soundOn = state.settings.soundEnabled;
@@ -116,7 +89,6 @@ export function PopoverView({
       {/* Provider cartridges */}
       <div className="flex-1 min-h-0 px-3 pb-3 space-y-2.5 overflow-y-auto">
         {state.providers.map((provider, idx) => {
-          const subState = subsByProvider.get(provider.providerId);
           const multi = provider.groups.length > 1;
           const activeGroupId = selectedGroups[provider.providerId] ?? provider.groups[0]?.id;
           const visibleGroup =
@@ -139,7 +111,13 @@ export function PopoverView({
                     {provider.displayName}
                   </span>
                 </button>
-                <RenewalBadge computed={subState} onClick={() => onOpenDashboard('subscriptions')} />
+                {providerStatus(provider) ? (
+                  <StatusChip provider={provider} />
+                ) : (
+                  <span className="nb-well px-2 py-0.5 rounded-[7px] font-mono text-[10px] font-bold uppercase nb-ink-muted whitespace-nowrap shrink-0">
+                    {provider.planBadge}
+                  </span>
+                )}
               </div>
 
               {multi && (
@@ -185,22 +163,11 @@ export function PopoverView({
           <RotateCw className="w-3.5 h-3.5" />
           {soonestRefresh ? `${soonestRefresh.label.toUpperCase()} ${formatDurationCompact(soonestRefresh.secs)}` : 'ALL FULL'}
         </span>
-        <button
-          type="button"
-          onClick={() => onOpenDashboard('subscriptions')}
-          className="inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-          style={{
-            color:
-              soonestRenewal && (soonestRenewal.urgency === 'urgent' || soonestRenewal.urgency === 'expired')
-                ? 'var(--nb-vermilion)'
-                : 'var(--nb-ink-muted)',
-          }}
-        >
-          <CalendarClock className="w-3.5 h-3.5" />
-          {soonestRenewal
-            ? `${soonestRenewal.record.planName.split(' ')[0].toUpperCase()} ${soonestRenewal.daysRemaining}D`
-            : 'SET RENEWALS'}
-        </button>
+        <span className="nb-ink-subtle shrink-0">
+          {latestProviderSync(state.providers)
+            ? `SYNCED ${formatRelativeAge(latestProviderSync(state.providers), nowMs).toUpperCase()}`
+            : 'NOT SYNCED'}
+        </span>
       </footer>
     </div>
   );

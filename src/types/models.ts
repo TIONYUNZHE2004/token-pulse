@@ -66,68 +66,18 @@ export interface ProviderQuotaSnapshot {
   discoveredSources: DiscoveredSource[];
 }
 
-export type BillingCycle = 'monthly' | 'annual' | 'quarterly' | 'custom_days' | 'one_time';
-
-export type LifecycleMode = 'auto_renew' | 'fixed_expiry';
-
-export type SubscriptionStatus = 'active' | 'cancelled' | 'paused';
-
-export type RenewalUrgency =
-  | 'ok'
-  | 'upcoming'
-  | 'urgent'
-  | 'due_today'
-  | 'expired'
-  | 'unconfigured';
-
-export interface SubscriptionAlerts {
-  enabled: boolean;
-  alertDaysBefore: number;
-  desktopNotification: boolean;
-  lastNotifiedAt?: string | null;
-}
-
-export interface SubscriptionRecord {
-  id: string;
-  providerId: ProviderId;
-  planName: string;
-  accountLabel?: string | null;
-  status: SubscriptionStatus;
-  billingCycle: BillingCycle;
-  customCycleDays?: number | null;
-  lifecycleMode: LifecycleMode;
-  autoRollover: boolean;
-  startDate?: string | null;
-  nextRenewalDate: string | null;
-  planExpiryDate?: string | null;
-  alerts: SubscriptionAlerts;
-  manageUrl?: string | null;
-  notes?: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ComputedSubscriptionState {
-  record: SubscriptionRecord;
-  daysRemaining: number | null;
-  effectiveDateType: 'renewal' | 'expiry' | null;
-  effectiveDate: string | null;
-  urgency: RenewalUrgency;
-  shortLabel: string;
-}
-
 export interface HistoryPoint {
   timestamp: string;
   providerId: ProviderId;
   fiveHourRemaining?: number | null;
   weeklyRemaining?: number | null;
+  /** Quota group within the provider; null for rows recorded before per-group history. */
+  groupId?: string | null;
 }
 
 export interface AppSettings {
   pollIntervalSeconds: number;
-  pauseWhenIdle: boolean;
   notifyLowQuota: boolean;
-  notifyRenewals: boolean;
   launchAtLogin: boolean;
   skin: SkinId;
   soundEnabled: boolean;
@@ -142,7 +92,6 @@ export interface AppSettings {
 
 export interface AppStatePayload {
   providers: ProviderQuotaSnapshot[];
-  subscriptions: SubscriptionRecord[];
   history: HistoryPoint[];
   settings: AppSettings;
   backdropMode: string;

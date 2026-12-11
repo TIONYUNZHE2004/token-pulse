@@ -12,8 +12,8 @@ Because of that, **you should not blindly trust prebuilt binaries from this repo
 
 ### 1. Conservative Dependency Freeze (No Blind Updates)
 * **We do NOT blindly chase latest dependency versions or auto-merge automated version bumps.**
-* Dependencies stay pinned via `pnpm-lock.yaml` and are updated only intentionally—for verified security fixes or required compatibility—after reviewing upstream changes and maintainer integrity.
-* CI enforces strict **`pnpm install --frozen-lockfile`** with zero fallback to loose installs.
+* Dependencies stay pinned via `pnpm-lock.yaml` and `src-tauri/Cargo.lock` and are updated only intentionally—for verified security fixes or required compatibility—after reviewing upstream changes and maintainer integrity.
+* CI enforces strict **`pnpm install --frozen-lockfile`** and **`cargo test --locked`** with zero fallback to loose installs.
 
 ### 2. npm Postinstall / Lifecycle Script Blocking
 * [`pnpm-workspace.yaml`](pnpm-workspace.yaml) enforces pnpm v11's build-script blocklist: **all** third-party npm `postinstall` / `install` scripts are blocked by default except the explicitly allowlisted `esbuild` bundler binary.
@@ -38,16 +38,20 @@ Verify the entire network surface yourself in 5 seconds:
 grep -rn "https\?://" src-tauri/src/ src/
 ```
 
-*(The only other URLs in the codebase are optional clickable billing portal links in `storage.rs` / `mockData.ts` opened only when you click a manage button.)*
+*(There are no other outbound URLs in the codebase.)*
 
 ### 5. Strictly Read-Only Credential & Privacy Rules
-* **Never mutates third-party credentials:** Never writes to `~/.claude/`, `~/.codex/`, or `~/.gemini/`, and never rotates OAuth refresh tokens owned by your CLIs.
+* **Never mutates third-party credentials:** Never writes to `~/.claude/`, `~/.claude.json`, `~/.codex/`, or `~/.gemini/`, and never rotates OAuth refresh tokens owned by your CLIs. `~/.claude.json` is read only for `oauthAccount.emailAddress`, to label which Claude account a source belongs to.
 * **Zero DPAPI / browser cookie scraping:** Never reads Chromium/Edge encrypted cookie stores.
 * **Zero telemetry & zero CDN loads:** All fonts (`@fontsource/*`) and UI assets are bundled offline inside the app; zero analytics, crash reporters, or remote scripts exist.
 * **No admin privileges:** Installs per-user (`currentUser`).
 * **Sanitized diagnostics export:** One-click diagnostics automatically redacts account emails, hints, and local Windows/WSL2/Linux OS usernames.
 
 ---
+
+### 6. WebView Content Security Policy
+* `src-tauri/tauri.conf.json` sets a strict CSP: scripts only from the app bundle (`script-src 'self'`, plus Tauri's own build-time hashes and nonces), no remote connections (`connect-src` is limited to Tauri IPC), images and fonts only from the bundle or `data:`, and no plugins, `<base>` or form posts.
+* `style-src` allows `'unsafe-inline'` because React renders inline `style` attributes. For the same reason, Tauri's nonce injection is turned off for `style-src` only (`dangerousDisableAssetCspModification: ["style-src"]`). A nonce would make browsers ignore `'unsafe-inline'`.
 
 ## Complete Direct Dependency Inventory
 
@@ -57,14 +61,13 @@ grep -rn "https\?://" src-tauri/src/ src/
 | `tauri` (`tray-icon`, `image-png`) | Native Windows desktop shell, tray icon, and WebView2 IPC |
 | `tauri-plugin-single-instance` | Prevent duplicate app instances |
 | `tauri-plugin-autostart` | Optional launch at Windows login |
-| `tauri-plugin-notification` | Local Windows quota & renewal notifications |
-| `tauri-plugin-opener` | Open billing portal URLs in default browser on click |
+| `tauri-plugin-notification` | Local Windows quota notifications |
 | `tauri-plugin-store` | Tauri store integration |
 | `reqwest` (`json`, `rustls-tls`) | Pure-Rust TLS HTTPS client for the 2 quota endpoints |
 | `rusqlite` (`bundled`) | Local SQLite storage for 30-day quota history |
 | `tokio` | Async runtime for concurrent polling & silent subprocess execution |
 | `serde` / `serde_json` | JSON serialization & IPC payloads |
-| `chrono` | ISO-8601 reset countdowns & local calendar rollover math |
+| `chrono` | ISO-8601 reset countdowns |
 | `dirs` | Standard OS home/config path lookup |
 | `async-trait` / `thiserror` | Provider trait & typed error handling |
 

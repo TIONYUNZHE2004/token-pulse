@@ -5,14 +5,13 @@ mod storage;
 mod wsl;
 
 use crate::models::{
-    AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, SubscriptionRecord, WidgetMode,
+    AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, WidgetMode,
 };
 use crate::poller::{
     format_tray_tooltip, poll_all_providers, spawn_background_poller, AppRuntimeState,
 };
-use crate::storage::{advance_date_by_cycle, LocalStorage};
-use chrono::{Local, NaiveDate, Utc};
-use std::collections::HashMap;
+use crate::storage::LocalStorage;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -276,8 +275,7 @@ fn update_widget_settings_from_tray(
         apply_widget_settings(&app_handle, &updated);
 
         let providers = state.snapshot_ordered().await;
-        let subs = state.subscriptions.read().await.clone();
-        let payload = state.build_payload(providers, subs, updated);
+        let payload = state.build_payload(providers, updated);
         let _ = app_handle.emit("usage:updated", &payload);
     });
 }
@@ -312,9 +310,8 @@ fn toggle_popover(app: &AppHandle, rect: Rect) {
 #[tauri::command]
 async fn get_app_state(state: State<'_, Arc<AppRuntimeState>>) -> Result<AppStatePayload, String> {
     let providers = state.snapshot_ordered().await;
-    let subs = state.subscriptions.read().await.clone();
     let settings = state.settings.read().await.clone();
-    Ok(state.build_payload(providers, subs, settings))
+    Ok(state.build_payload(providers, settings))
 }
 
 #[tauri::command]
@@ -322,82 +319,33 @@ async fn refresh_all_providers(
     app: AppHandle,
     state: State<'_, Arc<AppRuntimeState>>,
 ) -> Result<AppStatePayload, String> {
-    let providers = poll_all_providers(state.inner().clone(), &app, true).await;
-    let subs = state.subscriptions.read().await.clone();
+    let providers = poll_all_providers(state.inner().clone(), &app, true, None).await;
     let settings = state.settings.read().await.clone();
-    Ok(state.build_payload(providers, subs, settings))
+    Ok(state.build_payload(providers, settings))
 }
 
 #[tauri::command]
-async fn save_subscription(
+async fn refresh_provider(
     app: AppHandle,
     state: State<'_, Arc<AppRuntimeState>>,
-    mut record: SubscriptionRecord,
-) -> Result<Vec<SubscriptionRecord>, String> {
-    record.updated_at = Utc::now().to_rfc3339();
-    let mut subs = state.subscriptions.write().await;
-    if let Some(existing) = subs.iter_mut().find(|s| s.id == record.id) {
-        *existing = record;
-    } else {
-        subs.push(record);
+    provider_id: ProviderId,
+) -> Result<AppStatePayload, String> {
+    let providers = poll_all_providers(state.inner().clone(), &app, true, Some(provider_id)).await;
+    let settings = state.settings.read().await.clone();
+    Ok(state.build_payload(providers, settings))
+}
+
+/// Registers or removes TokenPulse as a login item so it matches the setting.
+fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    let current = launcher.is_enabled().map_err(|e| e.to_string())?;
+    if enabled && !current {
+        launcher.enable().map_err(|e| e.to_string())?;
+    } else if !enabled && current {
+        launcher.disable().map_err(|e| e.to_string())?;
     }
-    let cloned = subs.clone();
-    state.storage.save_subscriptions(&cloned)?;
-
-    let providers = state.snapshot_ordered().await;
-    let settings = state.settings.read().await.clone();
-    let payload = state.build_payload(providers, cloned.clone(), settings);
-    let _ = app.emit("usage:updated", &payload);
-    Ok(cloned)
-}
-
-#[tauri::command]
-async fn delete_subscription(
-    app: AppHandle,
-    state: State<'_, Arc<AppRuntimeState>>,
-    id: String,
-) -> Result<Vec<SubscriptionRecord>, String> {
-    let mut subs = state.subscriptions.write().await;
-    subs.retain(|s| s.id != id);
-    let cloned = subs.clone();
-    state.storage.save_subscriptions(&cloned)?;
-
-    let providers = state.snapshot_ordered().await;
-    let settings = state.settings.read().await.clone();
-    let payload = state.build_payload(providers, cloned.clone(), settings);
-    let _ = app.emit("usage:updated", &payload);
-    Ok(cloned)
-}
-
-#[tauri::command]
-async fn mark_subscription_renewed(
-    app: AppHandle,
-    state: State<'_, Arc<AppRuntimeState>>,
-    id: String,
-) -> Result<Vec<SubscriptionRecord>, String> {
-    let mut subs = state.subscriptions.write().await;
-    let today = Local::now().date_naive();
-    if let Some(sub) = subs.iter_mut().find(|s| s.id == id) {
-        let base = sub
-            .next_renewal_date
-            .as_deref()
-            .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
-            .unwrap_or(today);
-        let anchor = if base < today { today } else { base };
-        if let Some(next) = advance_date_by_cycle(anchor, &sub.billing_cycle, sub.custom_cycle_days)
-        {
-            sub.next_renewal_date = Some(next.format("%Y-%m-%d").to_string());
-            sub.updated_at = Utc::now().to_rfc3339();
-        }
-    }
-    let cloned = subs.clone();
-    state.storage.save_subscriptions(&cloned)?;
-
-    let providers = state.snapshot_ordered().await;
-    let settings = state.settings.read().await.clone();
-    let payload = state.build_payload(providers, cloned.clone(), settings);
-    let _ = app.emit("usage:updated", &payload);
-    Ok(cloned)
+    Ok(())
 }
 
 #[tauri::command]
@@ -408,8 +356,15 @@ async fn save_settings(
 ) -> Result<AppSettings, String> {
     settings.widget_opacity = settings.widget_opacity.clamp(30, 100);
     let prev = state.settings.read().await.clone();
+    if prev.launch_at_login != settings.launch_at_login {
+        apply_launch_at_login(&app, settings.launch_at_login)
+            .map_err(|e| format!("Could not change launch at login: {e}"))?;
+    }
     state.storage.save_settings(&settings)?;
     *state.settings.write().await = settings.clone();
+    if prev.poll_interval_seconds != settings.poll_interval_seconds {
+        state.poll_interval_changed.notify_one();
+    }
 
     let needs_window_update = prev.widget_mode != settings.widget_mode
         || prev.widget_click_through != settings.widget_click_through
@@ -426,8 +381,7 @@ async fn save_settings(
     }
 
     let providers = state.snapshot_ordered().await;
-    let subs = state.subscriptions.read().await.clone();
-    let payload = state.build_payload(providers, subs, settings.clone());
+    let payload = state.build_payload(providers, settings.clone());
     let _ = app.emit("usage:updated", &payload);
     Ok(settings)
 }
@@ -439,9 +393,14 @@ fn set_popover_pinned(state: State<'_, Arc<AppRuntimeState>>, pinned: bool) -> b
     *guard
 }
 
+/// Shows the dashboard. `tab` comes from the popover or widget, which live in other
+/// windows, so it is forwarded as an event the dashboard window listens for.
 #[tauri::command]
-fn open_dashboard(app: AppHandle) {
+fn open_dashboard(app: AppHandle, tab: Option<String>) {
     show_dashboard_window(&app);
+    if let Some(tab) = tab {
+        let _ = app.emit_to("dashboard", "dashboard:navigate", tab);
+    }
 }
 
 fn redact_segment_after_marker(input: &str, marker: &str, sep: char) -> String {
@@ -470,6 +429,46 @@ fn redact_user_path(path: &str) -> String {
     redact_segment_after_marker(&s, "/home/", '/')
 }
 
+/// Replaces anything shaped like `local@domain.tld` with `<email>`.
+fn redact_emails(input: &str) -> String {
+    let is_local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
+    let is_domain = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '@' {
+            let mut start = i;
+            while start > 0 && is_local(chars[start - 1]) {
+                start -= 1;
+            }
+            let mut end = i + 1;
+            while end < chars.len() && is_domain(chars[end]) {
+                end += 1;
+            }
+            let domain: String = chars[i + 1..end].iter().collect();
+            let domain = domain.trim_end_matches('.');
+            if start < i && domain.contains('.') {
+                // Drop the local part already copied, then emit the placeholder.
+                for _ in start..i {
+                    out.pop();
+                }
+                out.push_str("<email>");
+                i += 1 + domain.chars().count();
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Redacts user names in paths and any email addresses in free text.
+fn redact_text(input: &str) -> String {
+    redact_emails(&redact_user_path(input))
+}
+
 fn redact_source_id(id: &str) -> String {
     if let Some((prefix, _user)) = id.rsplit_once(':') {
         if prefix.contains(":wsl:") {
@@ -489,9 +488,12 @@ async fn get_sanitized_diagnostics(
         .into_iter()
         .map(|mut p| {
             p.account_label = p.account_label.map(|_| "[REDACTED]".to_string());
+            p.last_error = p.last_error.as_deref().map(redact_text);
+            p.source_label = redact_text(&p.source_label);
             for src in &mut p.discovered_sources {
                 src.id = redact_source_id(&src.id);
                 src.path_or_endpoint = redact_user_path(&src.path_or_endpoint);
+                src.label = redact_text(&src.label);
                 src.account_hint = src.account_hint.as_ref().map(|_| "[REDACTED]".to_string());
             }
             p
@@ -530,6 +532,19 @@ mod diagnostics_tests {
             "antigravity:agy:wsl:Ubuntu:<user>"
         );
     }
+
+    #[test]
+    fn redacts_spawn_errors_and_emails_in_free_text() {
+        assert_eq!(
+            redact_text(r"Failed to spawn C:\Users\alice\AppData\Local\agy\bin\agy.exe: not found"),
+            r"Failed to spawn C:\Users\<user>\AppData\Local\agy\bin\agy.exe: not found"
+        );
+        assert_eq!(
+            redact_text("signed in as dana.lee+work@example.co.uk. Retry later"),
+            "signed in as <email>. Retry later"
+        );
+        assert_eq!(redact_text("no email @ here"), "no email @ here");
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -545,7 +560,6 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -558,7 +572,6 @@ pub fn run() {
             for snap in &cached {
                 provider_map.insert(snap.provider_id, snap.clone());
             }
-            let subs = storage.load_subscriptions();
             let settings = storage.load_settings();
             let initial_settings = settings.clone();
             let (refresh_tx, _) = watch::channel(0u64);
@@ -589,7 +602,6 @@ pub fn run() {
             let runtime_state = Arc::new(AppRuntimeState {
                 storage,
                 providers: RwLock::new(provider_map),
-                subscriptions: RwLock::new(subs),
                 settings: RwLock::new(settings),
                 backoffs: Mutex::new(HashMap::new()),
                 popover_pinned: Mutex::new(false),
@@ -599,6 +611,9 @@ pub fn run() {
                 backdrop_mode,
                 refresh_tx,
                 http_client,
+                low_quota_alerted: Mutex::new(HashSet::new()),
+                poll_lock: tokio::sync::Mutex::new(()),
+                poll_interval_changed: tokio::sync::Notify::new(),
             });
             app.manage(runtime_state.clone());
 
@@ -682,6 +697,9 @@ pub fn run() {
                     }
                 });
             }
+
+            // Keep the OS login item in step with the saved setting.
+            let _ = apply_launch_at_login(app.handle(), initial_settings.launch_at_login);
 
             // Apply initial desktop widget / floating pill state
             apply_widget_settings(app.handle(), &initial_settings);
@@ -795,9 +813,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_state,
             refresh_all_providers,
-            save_subscription,
-            delete_subscription,
-            mark_subscription_renewed,
+            refresh_provider,
             save_settings,
             set_popover_pinned,
             open_dashboard,

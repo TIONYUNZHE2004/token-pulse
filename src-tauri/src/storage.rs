@@ -1,8 +1,5 @@
-use crate::models::{
-    AppSettings, BillingCycle, HistoryPoint, LifecycleMode, ProviderId, ProviderQuotaSnapshot,
-    SubscriptionAlerts, SubscriptionRecord, SubscriptionStatus,
-};
-use chrono::{Datelike, Duration, Local, NaiveDate, Utc};
+use crate::models::{AppSettings, HistoryPoint, ProviderId, ProviderQuotaSnapshot};
+use chrono::{Duration, Utc};
 use rusqlite::{params, Connection};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,29 +51,6 @@ impl LocalStorage {
         self.write_json_atomic("cache.json", &snapshots)
     }
 
-    pub fn load_subscriptions(&self) -> Vec<SubscriptionRecord> {
-        let mut records: Vec<SubscriptionRecord> = fs::read_to_string(self.path("subscriptions.json"))
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_else(default_subscriptions);
-
-        let today = Local::now().date_naive();
-        let mut changed = false;
-        for rec in &mut records {
-            if apply_auto_rollover(rec, today) {
-                changed = true;
-            }
-        }
-        if changed || !self.path("subscriptions.json").exists() {
-            let _ = self.save_subscriptions(&records);
-        }
-        records
-    }
-
-    pub fn save_subscriptions(&self, records: &[SubscriptionRecord]) -> Result<(), String> {
-        self.write_json_atomic("subscriptions.json", &records)
-    }
-
     fn init_history_db(&self) -> Result<(), String> {
         let conn = Connection::open(self.path("history.db")).map_err(|e| e.to_string())?;
         conn.execute(
@@ -85,11 +59,21 @@ impl LocalStorage {
                 timestamp TEXT NOT NULL,
                 provider_id TEXT NOT NULL,
                 five_hour_remaining REAL,
-                weekly_remaining REAL
+                weekly_remaining REAL,
+                group_id TEXT
             )",
             [],
         )
         .map_err(|e| e.to_string())?;
+        // Databases created before per-group history lack the group_id column.
+        let has_group_id = conn
+            .prepare("SELECT 1 FROM pragma_table_info('quota_history') WHERE name = 'group_id'")
+            .and_then(|mut stmt| stmt.exists([]))
+            .map_err(|e| e.to_string())?;
+        if !has_group_id {
+            conn.execute("ALTER TABLE quota_history ADD COLUMN group_id TEXT", [])
+                .map_err(|e| e.to_string())?;
+        }
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_history_ts ON quota_history (timestamp)",
             [],
@@ -101,21 +85,20 @@ impl LocalStorage {
     pub fn append_history(&self, snapshots: &[ProviderQuotaSnapshot]) -> Result<(), String> {
         let conn = Connection::open(self.path("history.db")).map_err(|e| e.to_string())?;
         let now = Utc::now().to_rfc3339();
-        for snap in snapshots {
-            let first = match snap.groups.first() {
-                Some(g) => g,
-                None => continue,
-            };
-            let five_h = first.five_hour_window.as_ref().map(|w| w.remaining_percent);
-            let weekly = first.weekly_window.as_ref().map(|w| w.remaining_percent);
-            if five_h.is_none() && weekly.is_none() {
-                continue;
+        // Only live data is recorded: a stale snapshot repeats old numbers as if they were new.
+        for snap in snapshots.iter().filter(|s| !s.stale) {
+            for group in &snap.groups {
+                let five_h = group.five_hour_window.as_ref().map(|w| w.remaining_percent);
+                let weekly = group.weekly_window.as_ref().map(|w| w.remaining_percent);
+                if five_h.is_none() && weekly.is_none() {
+                    continue;
+                }
+                conn.execute(
+                    "INSERT INTO quota_history (timestamp, provider_id, five_hour_remaining, weekly_remaining, group_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![now, snap.provider_id.as_str(), five_h, weekly, group.id],
+                )
+                .map_err(|e| e.to_string())?;
             }
-            conn.execute(
-                "INSERT INTO quota_history (timestamp, provider_id, five_hour_remaining, weekly_remaining) VALUES (?1, ?2, ?3, ?4)",
-                params![now, snap.provider_id.as_str(), five_h, weekly],
-            )
-            .map_err(|e| e.to_string())?;
         }
         let cutoff = (Utc::now() - Duration::days(30)).to_rfc3339();
         let _ = conn.execute("DELETE FROM quota_history WHERE timestamp < ?1", params![cutoff]);
@@ -131,9 +114,13 @@ impl LocalStorage {
             return Vec::new();
         };
         let cutoff = (Utc::now() - Duration::days(days.clamp(1, 30))).to_rfc3339();
+        // One row per provider, group and UTC hour, keeping the lowest remaining value.
+        // This keeps usage peaks and bounds the payload (~24 rows/day per group, not one per poll).
         let Ok(mut stmt) = conn.prepare(
-            "SELECT timestamp, provider_id, five_hour_remaining, weekly_remaining
-             FROM quota_history WHERE timestamp >= ?1 ORDER BY timestamp ASC",
+            "SELECT MIN(timestamp), provider_id, MIN(five_hour_remaining), MIN(weekly_remaining), group_id
+             FROM quota_history WHERE timestamp >= ?1
+             GROUP BY provider_id, group_id, substr(timestamp, 1, 13)
+             ORDER BY 1 ASC",
         ) else {
             return Vec::new();
         };
@@ -144,6 +131,7 @@ impl LocalStorage {
                 let pid_str: String = row.get(1)?;
                 let five_hour_remaining: Option<f64> = row.get(2)?;
                 let weekly_remaining: Option<f64> = row.get(3)?;
+                let group_id: Option<String> = row.get(4)?;
                 let provider_id = match pid_str.as_str() {
                     "antigravity" | "gemini" => ProviderId::Antigravity,
                     "claude" => ProviderId::Claude,
@@ -154,6 +142,7 @@ impl LocalStorage {
                     provider_id,
                     five_hour_remaining,
                     weekly_remaining,
+                    group_id,
                 })
             })
             .ok();
@@ -182,149 +171,103 @@ pub fn default_provider_snapshots() -> Vec<ProviderQuotaSnapshot> {
     ]
 }
 
-pub fn default_subscriptions() -> Vec<SubscriptionRecord> {
-    let now = Utc::now().to_rfc3339();
-    vec![
-        SubscriptionRecord {
-            id: "sub-antigravity-pro".into(),
-            provider_id: ProviderId::Antigravity,
-            plan_name: "Google AI".into(),
-            account_label: Some("Antigravity (Plus / Pro / Ultra)".into()),
-            status: SubscriptionStatus::Active,
-            billing_cycle: BillingCycle::Monthly,
-            custom_cycle_days: None,
-            lifecycle_mode: LifecycleMode::AutoRenew,
-            auto_rollover: true,
-            start_date: None,
-            next_renewal_date: None,
-            plan_expiry_date: None,
-            alerts: SubscriptionAlerts {
-                enabled: true,
-                alert_days_before: 7,
-                desktop_notification: true,
-                last_notified_at: None,
-            },
-            manage_url: Some("https://one.google.com/settings".into()),
-            notes: None,
-            created_at: now.clone(),
-            updated_at: now.clone(),
-        },
-        SubscriptionRecord {
-            id: "sub-claude-pro".into(),
-            provider_id: ProviderId::Claude,
-            plan_name: "Claude".into(),
-            account_label: Some("Pro / Max / Team".into()),
-            status: SubscriptionStatus::Active,
-            billing_cycle: BillingCycle::Monthly,
-            custom_cycle_days: None,
-            lifecycle_mode: LifecycleMode::AutoRenew,
-            auto_rollover: true,
-            start_date: None,
-            next_renewal_date: None,
-            plan_expiry_date: None,
-            alerts: SubscriptionAlerts {
-                enabled: true,
-                alert_days_before: 7,
-                desktop_notification: true,
-                last_notified_at: None,
-            },
-            manage_url: Some("https://claude.ai/settings/billing".into()),
-            notes: None,
-            created_at: now.clone(),
-            updated_at: now.clone(),
-        },
-        SubscriptionRecord {
-            id: "sub-chatgpt-team".into(),
-            provider_id: ProviderId::Chatgpt,
-            plan_name: "ChatGPT".into(),
-            account_label: Some("Plus / Pro / Team".into()),
-            status: SubscriptionStatus::Active,
-            billing_cycle: BillingCycle::Monthly,
-            custom_cycle_days: None,
-            lifecycle_mode: LifecycleMode::AutoRenew,
-            auto_rollover: true,
-            start_date: None,
-            next_renewal_date: None,
-            plan_expiry_date: None,
-            alerts: SubscriptionAlerts {
-                enabled: true,
-                alert_days_before: 7,
-                desktop_notification: true,
-                last_notified_at: None,
-            },
-            manage_url: Some("https://chatgpt.com/#settings/Subscription".into()),
-            notes: None,
-            created_at: now.clone(),
-            updated_at: now,
-        },
-    ]
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{QuotaGroup, QuotaWindow};
+    use chrono::{DurationRound, TimeDelta};
 
-pub fn add_months_clamped(date: NaiveDate, months: u32) -> NaiveDate {
-    let total_months = date.year() * 12 + (date.month() as i32 - 1) + months as i32;
-    let target_year = total_months.div_euclid(12);
-    let target_month = (total_months.rem_euclid(12) + 1) as u32;
-    let last_day = days_in_month(target_year, target_month);
-    let target_day = date.day().min(last_day);
-    NaiveDate::from_ymd_opt(target_year, target_month, target_day).unwrap_or(date)
-}
-
-fn days_in_month(year: i32, month: u32) -> u32 {
-    let (next_year, next_month) = if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-    let first_next = NaiveDate::from_ymd_opt(next_year, next_month, 1).unwrap();
-    (first_next - Duration::days(1)).day()
-}
-
-pub fn advance_date_by_cycle(
-    date: NaiveDate,
-    cycle: &BillingCycle,
-    custom_days: Option<u32>,
-) -> Option<NaiveDate> {
-    match cycle {
-        BillingCycle::Monthly => Some(add_months_clamped(date, 1)),
-        BillingCycle::Quarterly => Some(add_months_clamped(date, 3)),
-        BillingCycle::Annual => Some(add_months_clamped(date, 12)),
-        BillingCycle::CustomDays => {
-            let days = custom_days.unwrap_or(30).max(1) as i64;
-            Some(date + Duration::days(days))
-        }
-        BillingCycle::OneTime => None,
-    }
-}
-
-pub fn apply_auto_rollover(rec: &mut SubscriptionRecord, today: NaiveDate) -> bool {
-    if rec.status != SubscriptionStatus::Active
-        || !rec.auto_rollover
-        || rec.lifecycle_mode != LifecycleMode::AutoRenew
-    {
-        return false;
-    }
-    let Some(ref raw) = rec.next_renewal_date else {
-        return false;
-    };
-    let Ok(mut date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") else {
-        return false;
-    };
-    if date >= today {
-        return false;
-    }
-    let mut rolled = false;
-    while date < today {
-        match advance_date_by_cycle(date, &rec.billing_cycle, rec.custom_cycle_days) {
-            Some(next) if next > date => {
-                date = next;
-                rolled = true;
-            }
-            _ => break,
+    fn window(pct: f64) -> QuotaWindow {
+        QuotaWindow {
+            id: "w".into(),
+            label: "w".into(),
+            remaining_percent: pct,
+            window_seconds: 18_000,
+            resets_at: None,
+            reset_in_seconds: None,
         }
     }
-    if rolled {
-        rec.next_renewal_date = Some(date.format("%Y-%m-%d").to_string());
-        rec.updated_at = Utc::now().to_rfc3339();
+
+    fn snapshot(groups: &[(&str, f64)], stale: bool) -> ProviderQuotaSnapshot {
+        let mut s = ProviderQuotaSnapshot::not_configured(ProviderId::Antigravity, "");
+        s.stale = stale;
+        s.groups = groups
+            .iter()
+            .map(|(id, pct)| QuotaGroup {
+                id: id.to_string(),
+                title: id.to_string(),
+                weekly_window: None,
+                five_hour_window: Some(window(*pct)),
+            })
+            .collect();
+        s
     }
-    rolled
+
+    fn temp_storage(name: &str) -> LocalStorage {
+        let dir = std::env::temp_dir().join(format!("tokenpulse-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        LocalStorage::new(dir)
+    }
+
+    #[test]
+    fn records_every_group_and_skips_stale_snapshots() {
+        let storage = temp_storage("groups");
+        storage
+            .append_history(&[snapshot(&[("ag-gemini", 80.0), ("ag-claude-gpt", 40.0)], false)])
+            .unwrap();
+        storage
+            .append_history(&[snapshot(&[("ag-gemini", 1.0)], true)])
+            .unwrap();
+        let mut groups: Vec<_> = storage
+            .load_history(30)
+            .into_iter()
+            .map(|p| (p.group_id.unwrap(), p.five_hour_remaining.unwrap()))
+            .collect();
+        groups.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            groups,
+            vec![("ag-claude-gpt".to_string(), 40.0), ("ag-gemini".to_string(), 80.0)]
+        );
+    }
+
+    #[test]
+    fn keeps_lowest_value_per_hour() {
+        let storage = temp_storage("hourly");
+        let hour = (Utc::now() - TimeDelta::hours(3))
+            .duration_trunc(TimeDelta::hours(1))
+            .unwrap();
+        let conn = Connection::open(storage.path("history.db")).unwrap();
+        for (minute, pct) in [(5, 70.0), (25, 30.0), (50, 60.0)] {
+            let ts = (hour + TimeDelta::minutes(minute)).to_rfc3339();
+            conn.execute(
+                "INSERT INTO quota_history (timestamp, provider_id, five_hour_remaining, weekly_remaining, group_id) VALUES (?1, 'claude', ?2, NULL, 'claude-pro')",
+                params![ts, pct],
+            )
+            .unwrap();
+        }
+        let rows = storage.load_history(30);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].five_hour_remaining, Some(30.0));
+    }
+
+    #[test]
+    fn upgrades_history_db_created_without_group_id() {
+        let dir = std::env::temp_dir().join(format!("tokenpulse-test-upgrade-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Connection::open(dir.join("history.db"))
+            .unwrap()
+            .execute(
+                "CREATE TABLE quota_history (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, provider_id TEXT NOT NULL, five_hour_remaining REAL, weekly_remaining REAL)",
+                [],
+            )
+            .unwrap();
+        let storage = LocalStorage::new(dir);
+        storage
+            .append_history(&[snapshot(&[("ag-gemini", 55.0)], false)])
+            .unwrap();
+        let rows = storage.load_history(30);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].group_id.as_deref(), Some("ag-gemini"));
+    }
 }

@@ -26,7 +26,29 @@ struct ClaudeOAuthBlock {
     access_token: String,
     expires_at: Option<i64>,
     subscription_type: Option<String>,
-    rate_limit_tier: Option<String>,
+}
+
+/// The parts of Claude Code's `~/.claude.json` we read (read-only): the signed-in account email.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeConfigFile {
+    oauth_account: Option<ClaudeOauthAccount>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeOauthAccount {
+    email_address: Option<String>,
+}
+
+/// Email of the account Claude Code is signed in with, from `<home>/.claude.json`.
+fn read_claude_account_email(home: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(home.join(".claude.json")).ok()?;
+    let parsed: ClaudeConfigFile = serde_json::from_str(&raw).ok()?;
+    parsed
+        .oauth_account?
+        .email_address
+        .filter(|e| !e.trim().is_empty())
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,7 +148,6 @@ impl ProviderAdapter for ClaudeAdapter {
         if let Ok(custom_path) = std::env::var("TOKENPULSE_CLAUDE_CREDENTIALS") {
             let path = Path::new(&custom_path);
             if path.exists() {
-                let tier = read_claude_creds(path).and_then(|c| c.rate_limit_tier);
                 sources.push(DiscoveredSource {
                     id: "claude:custom_env".to_string(),
                     provider_id: ProviderId::Claude,
@@ -134,7 +155,7 @@ impl ProviderAdapter for ClaudeAdapter {
                     distro: None,
                     label: "Custom · Claude Credentials".to_string(),
                     path_or_endpoint: custom_path,
-                    account_hint: tier,
+                    account_hint: None,
                     active: false,
                 });
             }
@@ -181,7 +202,6 @@ impl ProviderAdapter for ClaudeAdapter {
         if let Some(home) = &ctx.native_home {
             let cred_path = home.join(".claude").join(".credentials.json");
             if cred_path.exists() {
-                let tier = read_claude_creds(&cred_path).and_then(|c| c.rate_limit_tier);
                 sources.push(DiscoveredSource {
                     id: "claude:native".to_string(),
                     provider_id: ProviderId::Claude,
@@ -193,7 +213,7 @@ impl ProviderAdapter for ClaudeAdapter {
                         "Local · Claude Code CLI".to_string()
                     },
                     path_or_endpoint: cred_path.to_string_lossy().to_string(),
-                    account_hint: tier,
+                    account_hint: read_claude_account_email(home),
                     active: false,
                 });
             }
@@ -202,7 +222,6 @@ impl ProviderAdapter for ClaudeAdapter {
         for wsl in &ctx.wsl_homes {
             let cred_path = wsl.path.join(".claude").join(".credentials.json");
             if cred_path.exists() {
-                let tier = read_claude_creds(&cred_path).and_then(|c| c.rate_limit_tier);
                 sources.push(DiscoveredSource {
                     id: format!("claude:wsl:{}:{}", wsl.distro, wsl.username),
                     provider_id: ProviderId::Claude,
@@ -210,7 +229,7 @@ impl ProviderAdapter for ClaudeAdapter {
                     distro: Some(wsl.distro.clone()),
                     label: format!("WSL2 ({}) · Claude CLI", wsl.distro),
                     path_or_endpoint: cred_path.to_string_lossy().to_string(),
-                    account_hint: tier,
+                    account_hint: read_claude_account_email(&wsl.path),
                     active: false,
                 });
             }
@@ -266,14 +285,17 @@ impl ProviderAdapter for ClaudeAdapter {
                 .text()
                 .await
                 .map_err(|e| ProviderError::Network(e.to_string()))?;
-            return parse_claude_usage_json(&body, "Pro".to_string(), source, all_sources, status.as_u16());
+            // The web usage endpoint does not report the plan, so use the neutral default badge.
+            let badge = ProviderId::Claude.default_plan_badge().to_string();
+            return parse_claude_usage_json(&body, badge, source, all_sources, status.as_u16());
         }
 
         let (access_token, plan_badge) = if source.path_or_endpoint == "env:CLAUDE_CODE_OAUTH_TOKEN"
         {
             let token = std::env::var("CLAUDE_CODE_OAUTH_TOKEN")
                 .map_err(|_| ProviderError::NotConfigured("CLAUDE_CODE_OAUTH_TOKEN missing".into()))?;
-            (token, "Pro".to_string())
+            // A bare env token carries no plan type.
+            (token, ProviderId::Claude.default_plan_badge().to_string())
         } else {
             let creds = read_claude_creds(Path::new(&source.path_or_endpoint)).ok_or_else(|| {
                 ProviderError::AuthExpired("Unable to read Claude .credentials.json".to_string())
@@ -349,5 +371,19 @@ mod tests {
         let group = &snap.groups[0];
         assert_eq!(group.five_hour_window.as_ref().unwrap().remaining_percent, 24.0);
         assert_eq!(group.weekly_window.as_ref().unwrap().remaining_percent, 62.0);
+    }
+
+    #[test]
+    fn reads_account_email_from_claude_config() {
+        let home = std::env::temp_dir().join(format!("tokenpulse-claude-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join(".claude.json"),
+            r#"{"projects":{},"oauthAccount":{"accountUuid":"x","emailAddress":"dev@example.com"}}"#,
+        )
+        .unwrap();
+        assert_eq!(read_claude_account_email(&home).as_deref(), Some("dev@example.com"));
+        std::fs::write(home.join(".claude.json"), r#"{"projects":{}}"#).unwrap();
+        assert_eq!(read_claude_account_email(&home), None);
     }
 }

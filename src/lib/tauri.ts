@@ -105,6 +105,44 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
   return settings;
 }
 
+/** Asks the backend to show (`reveal`) or tuck away the docked Desktop HUD. */
+export async function widgetEdgePeek(reveal: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('widget_edge_peek', { reveal });
+  }
+}
+
+/** Clears the saved widget position and dock state. */
+export async function resetWidgetPosition(): Promise<AppSettings> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<AppSettings>('reset_widget_position');
+  }
+  const current = loadMockState();
+  const settings: AppSettings = {
+    ...current.settings,
+    widgetX: null,
+    widgetY: null,
+    widgetDocked: false,
+    widgetLocked: false,
+    widgetClickThrough: false,
+  };
+  saveMockState({ ...current, settings });
+  return settings;
+}
+
+/** Fires in the widget window when the docked HUD finishes tucking away or starts to show. */
+export async function subscribeWidgetEdge(onChange: (hidden: boolean) => void): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  return getCurrentWebviewWindow().listen<{ hidden: boolean }>('widget:edge', (event) => {
+    onChange(event.payload.hidden);
+  });
+}
+
 export async function setPopoverPinned(pinned: boolean): Promise<boolean> {
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');

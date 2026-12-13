@@ -101,8 +101,8 @@ Stop digging into the Windows `^` overflow tray just to check how much quota you
 <table>
   <tr>
     <td width="50%" align="center">
-      <strong>Translucent Desktop HUD (Wallpaper Layer)</strong><br />
-      <sub>Stays behind normal windows on your wallpaper · adjustable opacity &amp; position lock</sub><br /><br />
+      <strong>Translucent Desktop HUD (Floats Above Apps)</strong><br />
+      <sub>Stays on top · drag to the right screen edge to auto-hide it · adjustable opacity &amp; position lock</sub><br /><br />
       <img src="docs/assets/preview-desktop-hud.png" alt="Desktop HUD in Tokyo Night Skin" width="100%" />
     </td>
     <td width="50%" align="center">

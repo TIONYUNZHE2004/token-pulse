@@ -223,6 +223,8 @@ export function createInitialMockState(): AppStatePayload {
       widgetClickThrough: false,
       widgetX: null,
       widgetY: null,
+      widgetDocked: false,
+      widgetEdgeAutohide: true,
       selectedSources: {},
     },
     backdropMode: 'acrylic',

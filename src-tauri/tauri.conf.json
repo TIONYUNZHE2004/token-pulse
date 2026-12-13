@@ -58,8 +58,7 @@
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "alwaysOnTop": false,
-        "alwaysOnBottom": true,
+        "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
         "theme": "Dark"

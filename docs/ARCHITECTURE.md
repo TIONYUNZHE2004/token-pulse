@@ -99,7 +99,7 @@ All three windows share one compiled Vite/React bundle (`index.html`), branching
 | Window Label | Dimensions (Logical) | Window Behavior |
 | :--- | :--- | :--- |
 | **`popover`** | `400 × 620` (clamped to monitor work area) | Frameless, transparent, `alwaysOnTop`, `skipTaskbar`; dynamically resized to active monitor `scale_factor()` on open and `ScaleFactorChanged`; hide-on-blur with 250ms tray click guard + Pin toggle. |
-| **`widget`** | **Desktop HUD:** `364 × 444`<br>**Dual-Bar Deck:** `436 × 50`<br>**Micro Capsule:** `290 × 38` | Frameless, transparent, `shadow: false`, `skipTaskbar`; Desktop HUD pins to wallpaper (`alwaysOnBottom`); Deck & Capsule float on top (`alwaysOnTop`); debounced drag position persistence + automatic primary-monitor rescue on unplug; separate Position Lock vs. Click-Through Ghost Mode. |
+| **`widget`** | **Desktop HUD:** `364 × 444`<br>**Dual-Bar Deck:** `436 × 50`<br>**Micro Capsule:** `290 × 38` | Frameless, transparent, `shadow: false`, `skipTaskbar`; every mode floats on top (`alwaysOnTop`); the Desktop HUD docks to the right screen edge when dragged there and slides away when the mouse leaves (`widget_edge_peek`), leaving a 6px health strip; debounced drag position persistence + automatic primary-monitor rescue on unplug; separate Position Lock vs. Click-Through Ghost Mode. |
 | **`dashboard`** | `980 × 680` (`min 820 × 580`) | Frameless custom titlebar with Windows Mica backdrop; close-to-tray (`CloseRequested` hides instead of quitting); automatic monitor rescue on unplug. |
 
 ---

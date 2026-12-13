@@ -57,6 +57,7 @@ interface DashboardViewProps {
   onCycleSkin: () => void;
   onToggleSound: () => void;
   onSaveSettings: (settings: AppSettings) => Promise<void>;
+  onResetWidgetPosition: () => void;
 }
 
 export function DashboardView({
@@ -72,6 +73,7 @@ export function DashboardView({
   onCycleSkin,
   onToggleSound,
   onSaveSettings,
+  onResetWidgetPosition,
 }: DashboardViewProps) {
   const [historyRange, setHistoryRange] = useState<'24h' | '7d' | '30d'>('7d');
   const [historyFilter, setHistoryFilter] = useState<'all' | ProviderId>('all');
@@ -593,15 +595,7 @@ export function DashboardView({
                   <Keycap
                     wide
                     title="Reset widget position"
-                    onClick={() =>
-                      void onSaveSettings({
-                        ...state.settings,
-                        widgetX: null,
-                        widgetY: null,
-                        widgetLocked: false,
-                        widgetClickThrough: false,
-                      })
-                    }
+                    onClick={onResetWidgetPosition}
                   >
                     Reset Position
                   </Keycap>
@@ -632,7 +626,7 @@ export function DashboardView({
                         : state.settings.widgetMode === 'capsule'
                           ? 'Micro Capsule tucks neatly in your corner (34px tall) with hover-reveal controls.'
                           : state.settings.widgetMode === 'desktop'
-                            ? 'Desktop HUD stays behind your normal apps right on your wallpaper.'
+                            ? 'Desktop HUD floats above your apps. Drag it to the right screen edge to tuck it away.'
                             : 'Widget is hidden; use the system tray icon or switch mode anytime.'}
                     </div>
                   </div>
@@ -663,6 +657,24 @@ export function DashboardView({
 
                     <div className="flex items-center justify-between gap-3 text-[13px] font-semibold nb-ink">
                       <div>
+                        <div>Auto-hide at right edge</div>
+                        <div className="text-[11px] font-normal nb-ink-subtle">
+                          {state.settings.widgetDocked
+                            ? 'Docked: slides away when the mouse leaves; touch the edge strip to bring it back.'
+                            : 'Drag the Desktop HUD against the right screen edge to dock it.'}
+                        </div>
+                      </div>
+                      <TactileSwitch
+                        checked={state.settings.widgetEdgeAutohide !== false}
+                        onChange={(v) =>
+                          void onSaveSettings({ ...state.settings, widgetEdgeAutohide: v })
+                        }
+                        label="Auto-hide at right edge"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-[13px] font-semibold nb-ink">
+                      <div>
                         <div>Lock widget position</div>
                         <div className="text-[11px] font-normal nb-ink-subtle">
                           Prevents accidental dragging; all buttons stay clickable.
@@ -681,7 +693,7 @@ export function DashboardView({
                       <div>
                         <div>Click-through ghost mode</div>
                         <div className="text-[11px] font-normal nb-ink-subtle">
-                          Passes clicks to wallpaper. Toggle off here or via tray right-click menu.
+                          Passes clicks through to whatever is underneath. Toggle off here or via tray right-click menu.
                         </div>
                       </div>
                       <TactileSwitch

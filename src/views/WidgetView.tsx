@@ -9,7 +9,7 @@ import {
   RotateCw,
   Unlock,
 } from 'lucide-react';
-import { type CSSProperties, useMemo, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PROVIDER_META, ProviderIcon, Wordmark } from '../components/ProviderIcon';
 import { latestProviderSync, providerStatus, StatusChip } from '../components/StatusChip';
 import { computeSecondsRemaining, displayPercent, formatDurationCompact, formatRelativeAge } from '../lib/pacing';
@@ -31,7 +31,21 @@ interface WidgetViewProps {
   onSetWidgetMode: (mode: WidgetMode) => void;
   onToggleLock: () => void;
   onOpenDashboard: (tab?: DashboardTab) => void;
+  /** Desktop HUD is docked to the right screen edge with auto-hide on. */
+  edgeDocked?: boolean;
+  /** Docked HUD is tucked away: only the edge strip is on screen. */
+  edgeHidden?: boolean;
+  /** Ask the backend to show (`true`) or tuck away (`false`) the docked HUD. */
+  onEdgePeek?: (reveal: boolean) => void;
 }
+
+/** Mouse must rest on the edge strip this long before the HUD slides out, so aiming for a
+ *  maximized app's scrollbar at the screen edge does not pop it open. */
+const EDGE_REVEAL_DWELL_MS = 200;
+/** After the mouse leaves the docked HUD, wait this long before tucking it away. */
+const EDGE_HIDE_DELAY_MS = 700;
+/** When the HUD is (re)docked or loads docked, tuck it away after this long if untouched. */
+const EDGE_INITIAL_HIDE_MS = 1500;
 
 function healthColor(percent: number): string {
   if (percent < 15) return 'var(--nb-ring-critical)';
@@ -166,8 +180,60 @@ export function WidgetView({
   onSetWidgetMode,
   onToggleLock,
   onOpenDashboard,
+  edgeDocked = false,
+  edgeHidden = false,
+  onEdgePeek,
 }: WidgetViewProps) {
   const [selectedGroups, setSelectedGroups] = useState<Record<string, string>>({});
+
+  // ---- Right-edge auto-hide (Desktop HUD only) ---------------------------------------
+  const hovered = useRef(false);
+  const hideTimer = useRef<number | null>(null);
+  const revealTimer = useRef<number | null>(null);
+  const clearEdgeTimers = useCallback(() => {
+    if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
+    if (revealTimer.current !== null) window.clearTimeout(revealTimer.current);
+    hideTimer.current = null;
+    revealTimer.current = null;
+  }, []);
+  const scheduleHide = useCallback(
+    (delayMs: number) => {
+      if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
+      hideTimer.current = window.setTimeout(() => {
+        hideTimer.current = null;
+        if (!hovered.current) onEdgePeek?.(false);
+      }, delayMs);
+    },
+    [onEdgePeek]
+  );
+  // Tuck away shortly after docking (or after loading docked) unless the mouse is on it
+  useEffect(() => {
+    if (edgeDocked && !edgeHidden && !hovered.current) scheduleHide(EDGE_INITIAL_HIDE_MS);
+    return clearEdgeTimers;
+    // Only re-arm when the dock state itself changes, not on every hidden/shown flip
+  }, [edgeDocked]);
+  const handleEdgeEnter = () => {
+    hovered.current = true;
+    if (!edgeDocked) return;
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+    if (edgeHidden && revealTimer.current === null) {
+      revealTimer.current = window.setTimeout(() => {
+        revealTimer.current = null;
+        if (hovered.current) onEdgePeek?.(true);
+      }, EDGE_REVEAL_DWELL_MS);
+    }
+  };
+  const handleEdgeLeave = () => {
+    hovered.current = false;
+    if (revealTimer.current !== null) {
+      window.clearTimeout(revealTimer.current);
+      revealTimer.current = null;
+    }
+    if (edgeDocked && !edgeHidden) scheduleHide(EDGE_HIDE_DELAY_MS);
+  };
   const effectiveMode: Exclude<WidgetMode, 'off'> =
     modeOverride ??
     (state.settings.widgetMode === 'deck' || state.settings.widgetMode === 'capsule'
@@ -444,11 +510,46 @@ export function WidgetView({
   }
 
   // =========================================================================
-  // DESKTOP WALLPAPER HUD MODE
+  // DESKTOP HUD MODE (floats above apps; can dock to the right screen edge)
   // =========================================================================
+  if (edgeDocked && edgeHidden) {
+    // Tucked away: only the window's leftmost 6px are on screen, so draw a strip there.
+    // One segment per provider, coloured by its lowest remaining quota.
+    return (
+      <div
+        className="w-full h-full select-none"
+        onPointerEnter={handleEdgeEnter}
+        onPointerLeave={handleEdgeLeave}
+        title={`${state.providers.map((p) => buildProviderTooltip(p, nowMs)).join('\n')}\n\nHover to show TokenPulse`}
+      >
+        <div
+          className="h-full w-[6px] rounded-l-[4px] flex flex-col items-center justify-center gap-[3px]"
+          style={{ background: 'rgba(14, 14, 17, 0.82)' }}
+        >
+          {state.providers.map((p) => {
+            const { lowest } = summarizeProviderWindows(p);
+            const color =
+              lowest === null || providerStatus(p) !== null
+                ? 'var(--nb-ink-subtle)'
+                : healthColor(lowest);
+            return (
+              <span
+                key={p.providerId}
+                className="w-[4px] h-[28px] rounded-full"
+                style={{ background: color }}
+              />
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       style={hudGlassStyle}
+      onPointerEnter={handleEdgeEnter}
+      onPointerLeave={handleEdgeLeave}
       className="w-full h-full rounded-[20px] nb-widget-glass flex flex-col overflow-hidden select-none"
     >
       {/* Draggable Header Bar (dragging pauses when position-locked; all buttons stay clickable) */}

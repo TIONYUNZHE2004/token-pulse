@@ -58,8 +58,7 @@
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "alwaysOnTop": false,
-        "alwaysOnBottom": true,
+        "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
         "theme": "Dark"
@@ -85,7 +84,11 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "template": "windows/installer.nsi",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "windows/installer-header.bmp",
+        "sidebarImage": "windows/installer-sidebar.bmp"
       }
     }
   }

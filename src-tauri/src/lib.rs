@@ -168,6 +168,180 @@ fn clamp_popover_for_current_monitor(popover: &tauri::WebviewWindow) {
     }
 }
 
+/// Release a drag this close (logical px) to the right edge of the work area to dock.
+const EDGE_SNAP_LOGICAL: f64 = 16.0;
+/// Width (logical px) of the strip left on screen while the docked HUD is tucked away.
+const EDGE_STRIP_LOGICAL: f64 = 6.0;
+/// A drag this recent still counts as in progress, so the HUD is not tucked away under it.
+const EDGE_DRAG_GRACE: Duration = Duration::from_millis(800);
+/// `Moved` events this soon after our own set_position are ignored.
+const PROGRAMMATIC_MOVE_GRACE: Duration = Duration::from_millis(400);
+
+fn widget_logical_size(mode: WidgetMode) -> (f64, f64) {
+    match mode {
+        WidgetMode::Deck => (WIDGET_DECK_LOGICAL_WIDTH, WIDGET_DECK_LOGICAL_HEIGHT),
+        WidgetMode::Capsule => (WIDGET_CAPSULE_LOGICAL_WIDTH, WIDGET_CAPSULE_LOGICAL_HEIGHT),
+        WidgetMode::Desktop | WidgetMode::Off => {
+            (WIDGET_DESKTOP_LOGICAL_WIDTH, WIDGET_DESKTOP_LOGICAL_HEIGHT)
+        }
+    }
+}
+
+/// Where a docked HUD sits: flush with the right edge (shown), or with only the strip
+/// left on screen (hidden).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EdgePositions {
+    shown_x: i32,
+    hidden_x: i32,
+}
+
+fn edge_positions(wa_right: i32, win_w: i32, strip_px: i32) -> EdgePositions {
+    EdgePositions {
+        shown_x: wa_right - win_w,
+        hidden_x: wa_right - strip_px.max(1),
+    }
+}
+
+/// A drag ending with the window's right edge within `snap_px` of the work area's right
+/// edge docks it, unless another monitor continues past that edge (the hidden HUD would
+/// then show up on the neighbour).
+fn should_dock(right_edge: i32, wa_right: i32, snap_px: i32, monitor_to_the_right: bool) -> bool {
+    !monitor_to_the_right && (wa_right - right_edge).abs() <= snap_px
+}
+
+/// The monitor under the HUD's left edge, which stays on screen whether it is shown or
+/// hidden, with its layout and whether another monitor continues past its right edge.
+fn edge_context(
+    app: &AppHandle,
+    x: i32,
+    y: i32,
+) -> Option<(MonitorLayout, EdgePositions, i32, bool)> {
+    let monitors = app.available_monitors().unwrap_or_default();
+    let (logical_w, logical_h) = widget_logical_size(WidgetMode::Desktop);
+    let probe_y = y + 20;
+    let monitor = monitors
+        .iter()
+        .find(|m| monitor_contains_point(m, x + 1, probe_y))?
+        .clone();
+    let layout = compute_monitor_layout(&monitor, logical_w, logical_h);
+    let scale = monitor.scale_factor().max(0.5);
+    let strip_px = (EDGE_STRIP_LOGICAL * scale).round() as i32;
+    let snap_px = (EDGE_SNAP_LOGICAL * scale).round() as i32;
+    let monitor_right = monitor.position().x + monitor.size().width as i32;
+    let neighbour = monitors.iter().any(|m| {
+        m.position() != monitor.position() && monitor_contains_point(m, monitor_right + 2, probe_y)
+    });
+    let positions = edge_positions(layout.wa_right, layout.win_w as i32, strip_px);
+    Some((layout, positions, snap_px, neighbour))
+}
+
+fn mark_programmatic_move(state: &AppRuntimeState) {
+    *state.widget_programmatic_until.lock().unwrap() = Some(Instant::now() + PROGRAMMATIC_MOVE_GRACE);
+}
+
+fn set_edge_hidden(app: &AppHandle, state: &AppRuntimeState, hidden: bool) {
+    state.widget_edge_hidden.store(hidden, Ordering::SeqCst);
+    let _ = app.emit_to("widget", "widget:edge", serde_json::json!({ "hidden": hidden }));
+}
+
+/// Slides the widget horizontally with an ease-out. A newer slide stops this one;
+/// returns false when that happened.
+async fn slide_widget(
+    state: &AppRuntimeState,
+    widget: &tauri::WebviewWindow,
+    from_x: i32,
+    to_x: i32,
+    y: i32,
+) -> bool {
+    let gen = state.widget_anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    const STEPS: i32 = 9;
+    for i in 1..=STEPS {
+        if state.widget_anim_gen.load(Ordering::SeqCst) != gen {
+            return false;
+        }
+        let t = f64::from(i) / f64::from(STEPS);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let x = from_x + (f64::from(to_x - from_x) * eased).round() as i32;
+        mark_programmatic_move(state);
+        let _ = widget.set_position(PhysicalPosition::new(x, y));
+        tokio::time::sleep(Duration::from_millis(14)).await;
+    }
+    state.widget_anim_gen.load(Ordering::SeqCst) == gen
+}
+
+/// Shows (`reveal`) or tucks away the docked Desktop HUD. The widget window calls this
+/// from its hover handlers; it does nothing unless the HUD is docked with auto-hide on.
+#[tauri::command]
+async fn widget_edge_peek(
+    app: AppHandle,
+    state: State<'_, Arc<AppRuntimeState>>,
+    reveal: bool,
+) -> Result<(), String> {
+    let settings = state.settings.read().await.clone();
+    let docked = settings.widget_mode == WidgetMode::Desktop
+        && settings.widget_docked
+        && settings.widget_edge_autohide;
+    // `widget_edge_hidden` is the intended state: it flips when a slide starts, so a
+    // reveal that arrives while the HUD is still sliding away turns it straight back
+    let hidden = state.widget_edge_hidden.load(Ordering::SeqCst);
+    if !docked || reveal == !hidden {
+        return Ok(());
+    }
+    if !reveal {
+        let recent_drag = state
+            .widget_last_user_move
+            .lock()
+            .unwrap()
+            .is_some_and(|t| t.elapsed() < EDGE_DRAG_GRACE);
+        if recent_drag {
+            return Ok(());
+        }
+    }
+    let Some(widget) = app.get_webview_window("widget") else {
+        return Ok(());
+    };
+    let pos = widget.outer_position().map_err(|e| e.to_string())?;
+    let Some((_, edge, _, _)) = edge_context(&app, pos.x, pos.y) else {
+        return Ok(());
+    };
+    if reveal {
+        // Switch the page back to the full HUD first, so it slides out already drawn
+        set_edge_hidden(&app, &state, false);
+        slide_widget(&state, &widget, pos.x, edge.shown_x, pos.y).await;
+    } else {
+        state.widget_edge_hidden.store(true, Ordering::SeqCst);
+        let finished = slide_widget(&state, &widget, pos.x, edge.hidden_x, pos.y).await;
+        // Swap the page to the strip only if no reveal took over while sliding
+        if finished && state.widget_edge_hidden.load(Ordering::SeqCst) {
+            set_edge_hidden(&app, &state, true);
+        }
+    }
+    Ok(())
+}
+
+/// Clears the saved position and dock state, then puts the widget back at its default spot.
+#[tauri::command]
+async fn reset_widget_position(
+    app: AppHandle,
+    state: State<'_, Arc<AppRuntimeState>>,
+) -> Result<AppSettings, String> {
+    let updated = {
+        let mut guard = state.settings.write().await;
+        guard.widget_x = None;
+        guard.widget_y = None;
+        guard.widget_docked = false;
+        guard.widget_locked = false;
+        guard.widget_click_through = false;
+        guard.clone()
+    };
+    state.storage.save_settings(&updated)?;
+    apply_widget_settings(&app, &updated);
+    let providers = state.snapshot_ordered().await;
+    let payload = state.build_payload(providers, updated.clone());
+    let _ = app.emit("usage:updated", &payload);
+    Ok(updated)
+}
+
 fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
     let Some(widget) = app.get_webview_window("widget") else {
         return;
@@ -182,12 +356,9 @@ fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
         return;
     }
 
-    let (logical_w, logical_h) = match settings.widget_mode {
-        WidgetMode::Desktop => (WIDGET_DESKTOP_LOGICAL_WIDTH, WIDGET_DESKTOP_LOGICAL_HEIGHT),
-        WidgetMode::Deck => (WIDGET_DECK_LOGICAL_WIDTH, WIDGET_DECK_LOGICAL_HEIGHT),
-        WidgetMode::Capsule => (WIDGET_CAPSULE_LOGICAL_WIDTH, WIDGET_CAPSULE_LOGICAL_HEIGHT),
-        WidgetMode::Off => unreachable!(),
-    };
+    let (logical_w, logical_h) = widget_logical_size(settings.widget_mode);
+    // Every apply starts with the HUD fully on screen; the page asks to tuck it away again
+    set_edge_hidden(app, &state, false);
 
     let monitors = app.available_monitors().unwrap_or_default();
     let saved_pos = settings.widget_x.zip(settings.widget_y);
@@ -206,12 +377,21 @@ fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
         let win_w = layout.win_w as i32;
         let win_h = layout.win_h as i32;
 
+        let docked = settings.widget_mode == WidgetMode::Desktop
+            && settings.widget_docked
+            && settings.widget_edge_autohide;
         let (x, y) = if let (true, Some((sx, sy))) = (has_valid_saved, saved_pos) {
             (
-                sx.clamp(
-                    layout.wa_left + layout.margin,
-                    (layout.wa_right - win_w - layout.margin).max(layout.wa_left + layout.margin),
-                ),
+                // A docked HUD sits flush with the right edge, without the margin
+                if docked {
+                    layout.wa_right - win_w
+                } else {
+                    sx.clamp(
+                        layout.wa_left + layout.margin,
+                        (layout.wa_right - win_w - layout.margin)
+                            .max(layout.wa_left + layout.margin),
+                    )
+                },
                 sy.clamp(
                     layout.wa_top + layout.margin,
                     (layout.wa_bottom - win_h - layout.margin).max(layout.wa_top + layout.margin),
@@ -231,30 +411,18 @@ fn apply_widget_settings(app: &AppHandle, settings: &AppSettings) {
             }
         };
 
+        mark_programmatic_move(&state);
         let _ = widget.set_position(PhysicalPosition::new(x, y));
         let _ = widget.set_size(PhysicalSize::new(layout.win_w, layout.win_h));
         let _ = widget.set_position(PhysicalPosition::new(x, y));
     }
 
-    match settings.widget_mode {
-        WidgetMode::Desktop => {
-            let _ = widget.set_always_on_top(false);
-            let _ = widget.set_always_on_bottom(true);
-        }
-        WidgetMode::Deck | WidgetMode::Capsule => {
-            let _ = widget.set_always_on_bottom(false);
-            let _ = widget.set_always_on_top(true);
-        }
-        WidgetMode::Off => {}
-    }
+    // Every mode floats above other apps; the Desktop HUD can tuck into the right edge
+    let _ = widget.set_always_on_bottom(false);
+    let _ = widget.set_always_on_top(true);
 
     let _ = widget.set_ignore_cursor_events(settings.widget_click_through);
     let _ = widget.show();
-
-    // Re-assert bottom Z-order and exact size after show() so WebView2 repaints cleanly
-    if settings.widget_mode == WidgetMode::Desktop {
-        let _ = widget.set_always_on_bottom(true);
-    }
 
     state.applying_widget.store(false, Ordering::SeqCst);
 }
@@ -356,6 +524,12 @@ async fn save_settings(
 ) -> Result<AppSettings, String> {
     settings.widget_opacity = settings.widget_opacity.clamp(30, 100);
     let prev = state.settings.read().await.clone();
+    // The widget's position and dock state change when it is dragged, which other windows
+    // never hear about, so their copy is stale: the backend's values always win. They are
+    // cleared only by `reset_widget_position`.
+    settings.widget_x = prev.widget_x;
+    settings.widget_y = prev.widget_y;
+    settings.widget_docked = prev.widget_docked;
     if prev.launch_at_login != settings.launch_at_login {
         apply_launch_at_login(&app, settings.launch_at_login)
             .map_err(|e| format!("Could not change launch at login: {e}"))?;
@@ -368,8 +542,7 @@ async fn save_settings(
 
     let needs_window_update = prev.widget_mode != settings.widget_mode
         || prev.widget_click_through != settings.widget_click_through
-        || prev.widget_x != settings.widget_x
-        || prev.widget_y != settings.widget_y
+        || prev.widget_edge_autohide != settings.widget_edge_autohide
         || (settings.widget_mode != WidgetMode::Off
             && app
                 .get_webview_window("widget")
@@ -510,6 +683,30 @@ async fn get_sanitized_diagnostics(
 }
 
 #[cfg(test)]
+mod edge_dock_tests {
+    use super::*;
+
+    #[test]
+    fn docks_only_near_the_right_edge_without_a_neighbour_monitor() {
+        // 1920-wide work area, 16px snap
+        assert!(should_dock(1910, 1920, 16, false));
+        assert!(should_dock(1920, 1920, 16, false));
+        assert!(should_dock(1930, 1920, 16, false)); // dragged slightly past the edge
+        assert!(!should_dock(1880, 1920, 16, false));
+        assert!(!should_dock(1915, 1920, 16, true)); // another monitor continues to the right
+    }
+
+    #[test]
+    fn hidden_position_leaves_only_the_strip_on_screen() {
+        let edge = edge_positions(1920, 546, 9);
+        assert_eq!(edge.shown_x, 1374);
+        assert_eq!(edge.hidden_x, 1911);
+        // Never fully off screen
+        assert_eq!(edge_positions(1920, 546, 0).hidden_x, 1919);
+    }
+}
+
+#[cfg(test)]
 mod diagnostics_tests {
     use super::*;
 
@@ -614,6 +811,10 @@ pub fn run() {
                 low_quota_alerted: Mutex::new(HashSet::new()),
                 poll_lock: tokio::sync::Mutex::new(()),
                 poll_interval_changed: tokio::sync::Notify::new(),
+                widget_edge_hidden: AtomicBool::new(false),
+                widget_anim_gen: AtomicU64::new(0),
+                widget_programmatic_until: Mutex::new(None),
+                widget_last_user_move: Mutex::new(None),
             });
             app.manage(runtime_state.clone());
 
@@ -647,32 +848,65 @@ pub fn run() {
                         let _ = widget_clone.hide();
                     }
                     WindowEvent::Moved(pos) => {
-                        if state_for_widget.applying_widget.load(Ordering::SeqCst)
+                        let programmatic = state_for_widget
+                            .widget_programmatic_until
+                            .lock()
+                            .unwrap()
+                            .is_some_and(|until| Instant::now() < until);
+                        if programmatic
+                            || state_for_widget.applying_widget.load(Ordering::SeqCst)
                             || !widget_clone.is_visible().unwrap_or(false)
                         {
                             return;
                         }
+                        *state_for_widget.widget_last_user_move.lock().unwrap() =
+                            Some(Instant::now());
                         let gen = state_for_widget
                             .widget_drag_gen
                             .fetch_add(1, Ordering::SeqCst)
                             + 1;
                         let st = state_for_widget.clone();
-                        let x = pos.x;
-                        let y = pos.y;
+                        let handle = app_for_widget.clone();
+                        let widget_for_drag = widget_clone.clone();
+                        let (mut x, y) = (pos.x, pos.y);
+                        // Runs once the drag has settled
                         tauri::async_runtime::spawn(async move {
                             tokio::time::sleep(Duration::from_millis(450)).await;
                             if st.widget_drag_gen.load(Ordering::SeqCst) != gen {
                                 return;
                             }
                             let mut guard = st.settings.write().await;
-                            if guard.widget_x == Some(x) && guard.widget_y == Some(y) {
+                            let mut docked = guard.widget_docked;
+                            if guard.widget_mode == WidgetMode::Desktop && guard.widget_edge_autohide {
+                                if let Some((layout, edge, snap_px, neighbour)) =
+                                    edge_context(&handle, x, y)
+                                {
+                                    let right_edge = x + layout.win_w as i32;
+                                    docked = should_dock(right_edge, layout.wa_right, snap_px, neighbour);
+                                    if docked && x != edge.shown_x {
+                                        // Snap flush with the edge
+                                        x = edge.shown_x;
+                                        mark_programmatic_move(&st);
+                                        let _ = widget_for_drag.set_position(PhysicalPosition::new(x, y));
+                                    }
+                                }
+                            }
+                            if guard.widget_x == Some(x)
+                                && guard.widget_y == Some(y)
+                                && guard.widget_docked == docked
+                            {
                                 return;
                             }
                             guard.widget_x = Some(x);
                             guard.widget_y = Some(y);
+                            guard.widget_docked = docked;
                             let cloned = guard.clone();
                             drop(guard);
                             let _ = st.storage.save_settings(&cloned);
+                            // Let every window know, so none of them saves a stale dock state
+                            let providers = st.snapshot_ordered().await;
+                            let payload = st.build_payload(providers, cloned);
+                            let _ = handle.emit("usage:updated", &payload);
                         });
                     }
                     WindowEvent::ScaleFactorChanged { .. } => {
@@ -707,7 +941,7 @@ pub fn run() {
             // Build native Windows system tray icon & context menu
             let open_dash = MenuItemBuilder::with_id("open_dashboard", "Open Dashboard").build(app)?;
             let widget_desktop =
-                MenuItemBuilder::with_id("widget_desktop", "Widget: Desktop HUD (Wallpaper)")
+                MenuItemBuilder::with_id("widget_desktop", "Widget: Desktop HUD")
                     .build(app)?;
             let widget_deck =
                 MenuItemBuilder::with_id("widget_deck", "Widget: Dual-Bar Deck (Top)")
@@ -779,6 +1013,7 @@ pub fn run() {
                     "widget_reset_pos" => update_widget_settings_from_tray(app, |s| {
                         s.widget_x = None;
                         s.widget_y = None;
+                        s.widget_docked = false;
                         s.widget_locked = false;
                         s.widget_click_through = false;
                     }),
@@ -815,6 +1050,8 @@ pub fn run() {
             refresh_all_providers,
             refresh_provider,
             save_settings,
+            widget_edge_peek,
+            reset_widget_position,
             set_popover_pinned,
             open_dashboard,
             get_sanitized_diagnostics

@@ -185,3 +185,14 @@ Still open: M1/M2 (Codex on Windows, needs a real host), M9 (poll interval takes
 | D11 | Fixed | Rocker keys grow when a label wraps instead of spilling out, the preview switcher uses short labels, and the preview popover fits short viewports. Checked at 1024×656. |
 
 Still open: M1/M2 (Codex on Windows, needs a real host), L2 (spoofed Claude User-Agent), L4, L5/clippy warnings, L6 (single 740 kB bundle), L8, L10, and CI actions pinned by tag rather than SHA.
+
+---
+
+# Update — 2026-12-13: Desktop HUD on top, right-edge auto-hide
+
+| ID | Status | Change |
+| :--- | :--- | :--- |
+| H3 | Fixed | The widget's position and dock state belong to the backend: `save_settings` keeps its own `widgetX`/`widgetY`/`widgetDocked` and ignores the stale copies other windows send. Settling a drag now emits `usage:updated`, and Reset Position is a dedicated `reset_widget_position` command. |
+| — | New | The Desktop HUD floats above apps (it was pinned to the wallpaper layer). Releasing a drag within 16 px of the right edge docks it flush, unless another monitor continues past that edge. When docked, it slides into the edge 0.7 s after the mouse leaves, leaving a 6 px strip with one health-coloured segment per provider; resting on the strip for 0.2 s slides it back out. Setting: "Auto-hide at right edge" (on by default). |
+
+Tests: the dock rule and the hidden/shown positions are unit-tested in Rust. The page's timing was driven in Chromium against a stand-in for Tauri's bridge (initial tuck at 1.5 s, no reveal on a 120 ms brush, reveal after 0.2 s, hide 0.7 s after leaving, cancelled when the mouse returns): 9/9 pass. **Not run:** the window slide itself and drag-to-dock, which need a Windows desktop.

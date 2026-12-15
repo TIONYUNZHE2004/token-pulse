@@ -9,10 +9,13 @@ import {
   openDashboardWindow,
   refreshAllProviders,
   refreshProvider,
+  resetWidgetPosition,
   saveSettings,
   setPopoverPinned,
   subscribeDashboardNavigation,
   subscribeUsageUpdates,
+  subscribeWidgetEdge,
+  widgetEdgePeek,
 } from './lib/tauri';
 import type { AppSettings, AppStatePayload, ProviderId, ProviderQuotaSnapshot, SkinId, WidgetMode } from './types/models';
 import { DashboardView, type DashboardTab } from './views/DashboardView';
@@ -61,6 +64,8 @@ export function App() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [popKey, setPopKey] = useState(0);
   const [toast, setToast] = useState<{ title: string; subtitle?: string } | null>(null);
+  // Docked Desktop HUD is tucked into the right screen edge (widget window only)
+  const [edgeHidden, setEdgeHidden] = useState(false);
   const toastTimer = useRef<number | null>(null);
 
   const showToast = (title: string, subtitle?: string) => {
@@ -115,6 +120,7 @@ export function App() {
                 : 78,
             widgetLocked: Boolean(initial.settings.widgetLocked),
             widgetClickThrough: Boolean(initial.settings.widgetClickThrough),
+            widgetEdgeAutohide: initial.settings.widgetEdgeAutohide !== false,
           },
         };
         setState(normalized);
@@ -128,9 +134,13 @@ export function App() {
           setDashboardTab(tab);
         }
       });
+      const unlistenEdge = await subscribeWidgetEdge((hidden) => {
+        if (mounted) setEdgeHidden(hidden);
+      });
       unlisten = () => {
         unlistenUsage();
         unlistenNav();
+        unlistenEdge();
       };
       // The effect may have been cleaned up while we were awaiting; release listeners now.
       if (!mounted) unlisten();
@@ -259,6 +269,16 @@ export function App() {
     }
   };
 
+  const handleResetWidgetPosition = async () => {
+    try {
+      const settings = await resetWidgetPosition();
+      setState((prev) => (prev ? { ...prev, settings } : prev));
+      showToast('Widget Position Reset', 'Undocked and moved back to its default spot');
+    } catch (err) {
+      showToast('Reset Failed', err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleToggleWidgetLock = () => {
     if (!state) return;
     const nextLocked = !state.settings.widgetLocked;
@@ -286,6 +306,13 @@ export function App() {
             onSetWidgetMode={handleSetWidgetMode}
             onToggleLock={handleToggleWidgetLock}
             onOpenDashboard={(tab) => handleOpenDashboard(tab ?? 'overview')}
+            edgeDocked={
+              state.settings.widgetMode === 'desktop' &&
+              Boolean(state.settings.widgetDocked) &&
+              state.settings.widgetEdgeAutohide
+            }
+            edgeHidden={edgeHidden}
+            onEdgePeek={(reveal) => void widgetEdgePeek(reveal)}
           />
         ) : mode === 'popover' ? (
           <PopoverView
@@ -313,6 +340,7 @@ export function App() {
             onCycleSkin={handleCycleSkin}
             onToggleSound={handleToggleSound}
             onSaveSettings={handleSaveSettings}
+            onResetWidgetPosition={() => void handleResetWidgetPosition()}
           />
         )}
       </div>
@@ -377,6 +405,7 @@ export function App() {
               onCycleSkin={handleCycleSkin}
               onToggleSound={handleToggleSound}
               onSaveSettings={handleSaveSettings}
+              onResetWidgetPosition={() => void handleResetWidgetPosition()}
             />
           </div>
         ) : (

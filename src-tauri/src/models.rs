@@ -196,11 +196,22 @@ pub struct AppSettings {
     pub widget_x: Option<i32>,
     #[serde(default)]
     pub widget_y: Option<i32>,
+    /// Desktop HUD is docked to the right screen edge (set by dragging it there).
+    /// Owned by the backend, like `widget_x`/`widget_y`.
+    #[serde(default)]
+    pub widget_docked: bool,
+    /// When docked, the HUD slides into the edge after the mouse leaves.
+    #[serde(default = "default_true")]
+    pub widget_edge_autohide: bool,
     pub selected_sources: HashMap<ProviderId, String>,
 }
 
 fn default_skin() -> String {
     "graphite".to_string()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_widget_opacity() -> u8 {
@@ -221,6 +232,8 @@ impl Default for AppSettings {
             widget_click_through: false,
             widget_x: None,
             widget_y: None,
+            widget_docked: false,
+            widget_edge_autohide: true,
             selected_sources: HashMap::new(),
         }
     }

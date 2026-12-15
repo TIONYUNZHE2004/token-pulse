@@ -87,6 +87,10 @@ export interface AppSettings {
   widgetClickThrough: boolean;
   widgetX?: number | null;
   widgetY?: number | null;
+  /** Desktop HUD is docked to the right screen edge. Set by the backend when it is dragged there. */
+  widgetDocked?: boolean;
+  /** When docked, the HUD tucks into the edge after the mouse leaves. */
+  widgetEdgeAutohide: boolean;
   selectedSources: Partial<Record<ProviderId, string>>;
 }
 

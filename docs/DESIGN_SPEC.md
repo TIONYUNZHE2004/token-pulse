@@ -28,7 +28,7 @@
 
 ### 2.1 Direct-View Desktop Widget (`src/views/WidgetView.tsx`)
 Eliminates repeated clicks into the Windows system tray with three toggleable modes:
-1. **Desktop HUD (`364 × 444`, Wallpaper Layer):** Half-transparent glass card pinned behind normal apps (`alwaysOnBottom`), displaying all 3 subscriptions (with inline `Gemini | Claude & GPT` switcher on Google AI Pro), adjustable glass opacity (`30%–100%`), position lock (disables dragging while keeping all buttons clickable), and optional click-through ghost mode.
+1. **Desktop HUD (`364 × 444`, floats above apps):** Half-transparent glass card that stays on top (`alwaysOnTop`). Dragged against the right screen edge it docks and auto-hides: 0.7 s after the mouse leaves it slides into the edge, leaving a 6px strip with one health-coloured segment per provider; resting the mouse on the strip for 0.2 s slides it back out (toggle: *Auto-hide at right edge*). It shows all 3 subscriptions (with inline `Gemini | Claude & GPT` switcher on Google AI Pro), adjustable glass opacity (`30%–100%`), position lock (disables dragging while keeping all buttons clickable), and optional click-through ghost mode.
 2. **Dual-Bar Telemetry Deck (`436 × 50`, Always-on-Top):** High-contrast matte squircle hardware bar showing anodized brand micro-icons, primary `%`, and stacked dual **Weekly** + **5-Hour** micro-bars + `W xx · 5h xx` readouts simultaneously.
 3. **Micro Corner Capsule (`34px` tall, Always-on-Top):** Right-anchored ultra-minimal pill (`43% | 50% | 54%` with brand dots) that tucks cleanly above the taskbar clock and smoothly slides out Deck + Sync actions only on hover.
 

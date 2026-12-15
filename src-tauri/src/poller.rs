@@ -41,6 +41,14 @@ pub struct AppRuntimeState {
     pub poll_lock: tokio::sync::Mutex<()>,
     /// Signalled when the poll interval changes, so the scheduler re-times its next poll at once.
     pub poll_interval_changed: Notify,
+    /// Desktop HUD is currently tucked into the right screen edge.
+    pub widget_edge_hidden: AtomicBool,
+    /// Bumped by every slide animation so a newer one stops an older one.
+    pub widget_anim_gen: AtomicU64,
+    /// `Moved` events before this instant come from our own set_position calls.
+    pub widget_programmatic_until: Mutex<Option<Instant>>,
+    /// When the user last dragged the widget; a drag in progress must not be hidden.
+    pub widget_last_user_move: Mutex<Option<Instant>>,
 }
 
 /// Matches the "Low quota alert (<15%)" setting and the critical colour in the UI.
